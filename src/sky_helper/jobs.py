@@ -144,6 +144,9 @@ def normalize_request(req: Any) -> dict[str, Any]:
     transcribed = _clean_text(req.get("transcribed"), 100)
     piano_only = _as_bool(req.get("pianoOnly"), False)
     always_local = _as_bool(req.get("alwaysLocal"), False)
+    arrangement_density = str(req.get("arrangementDensity") or "balanced").strip().lower()
+    if arrangement_density not in ("minimal", "balanced", "rich"):
+        raise JobError("BAD_REQUEST", "arrangementDensity 只能是 minimal、balanced 或 rich")
     arrangement = str(req.get("arrangement") or "off").strip().lower()
     if arrangement not in ("off", "auto_chord", "continuous_high", "instrumental_auto_chord", "instrumental_continuous_high"):
         raise JobError("BAD_REQUEST", "编曲风格只能是 auto_chord、continuous_high、instrumental_auto_chord、instrumental_continuous_high 或 off")
@@ -189,6 +192,7 @@ def normalize_request(req: Any) -> dict[str, Any]:
         "preview": preview,
         "alwaysLocal": always_local,
         "arrangement": arrangement,
+        "arrangementDensity": arrangement_density,
     }
 
 

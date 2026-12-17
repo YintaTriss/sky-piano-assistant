@@ -312,7 +312,7 @@ def main(payload_path: str) -> int:
             emit({"type": "stage", "stage": "prepare", "message": "正在获取音频（人声优先编曲）…"})
             audio = _fetch.prepare_audio(payload.get("source") or "", _tmp, on_log=on_log, on_note=lambda m: on_step(m))
             out_base = payload.get("outDir") or str(paths.default_output_dir())
-            r = ARR.arrange_song(str(audio), out_dir=out_base, name=payload.get("name") or None, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, on_stage=on_step, on_progress=on_progress, on_log=on_log)
+            r = ARR.arrange_song(str(audio), out_dir=out_base, name=payload.get("name") or None, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, density=str(payload.get("arrangementDensity") or "balanced"), on_stage=on_step, on_progress=on_progress, on_log=on_log)
         finally:
             try: shutil.rmtree(_tmp, ignore_errors=True)
             except Exception: pass

@@ -233,13 +233,64 @@ def _wav_rms(path: str | Path) -> float:
         return float(np.sqrt(np.mean(x * x)))
 
 
-def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author: str = "", transcribed: str = "", mode: str = MODE_AUTO,
+DENSITY_LABELS = {"minimal": "极简（主旋律+根音）", "balanced": "适中（推荐）", "rich": "原样丰富"}
+DENSITY_TARGET = {"minimal": (3.5, 2), "balanced": (7.0, 3)}
+
+
+def _thin_instrumental_notes(final: list[tuple[int, int]], density: str) -> list[tuple[int, int]]:
+    """纯器乐伴奏精简：按起音组保留旋律最高音/低音根音，并用令牌桶控制整体密度。
+    - minimal(极简)：每组最多2键（最高+最低），目标约3.5音/秒
+    - balanced(适中)：每组最多3键（最高+次高+最低），目标约7音/秒
+    - rich(原样)：不处理。
+    令牌桶先保证每组最高音（主旋律）优先，其次最低音（根音），最后中间音；稀疏段落令牌自动补满不丢音。
+    """
+    mode = str(density or "balanced").lower()
+    if mode not in DENSITY_TARGET:
+        return list(final)
+    target, max_poly = DENSITY_TARGET[mode]
+    groups: dict[int, list[int]] = {}
+    for t, k in final:
+        groups.setdefault(int(t), []).append(int(k))
+    tokens = float(target)
+    cap = float(target)
+    capacity_ms = 1000.0
+    last_t = None
+    out: list[tuple[int, int]] = []
+    for t in sorted(groups):
+        keys = sorted(set(groups[t]), reverse=True)  # 高音优先
+        if len(keys) > max_poly:
+            if max_poly == 2:
+                keys = [keys[0], keys[-1]]
+            else:
+                keys = [keys[0], keys[1], keys[-1]]
+        keys = list(dict.fromkeys(keys))
+        if last_t is not None:
+            elapsed = max(0, int(t) - int(last_t))
+            tokens = min(cap, tokens + elapsed / capacity_ms * target)
+        last_t = t
+        kept: list[int] = []
+        for k in keys:
+            if tokens >= 1.0:
+                kept.append(k); tokens -= 1.0
+            elif not kept:
+                # 令牌耗尽时至少尽量保住高音主旋律（仅当令牌不低于0.25）
+                if tokens >= 0.25:
+                    kept.append(k); tokens = 0.0
+                # 否则跳过该密集起音，给后续留出呼吸
+        if kept:
+            for k in kept: out.append((int(t), int(k)))
+    return out
+
+def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author: str = "", transcribed: str = "", mode: str = MODE_AUTO, density: str = "balanced",
                  on_stage: Callable[[str], None] | None = None, on_progress: Callable[[Any, Any, Any], None] | None = None,
                  on_log: Callable[[str], None] | None = None) -> dict[str, Any]:
     """完整的人声优先编曲；返回与 m2s_skill.pipeline.run 包络相近的 dict 供 worker 上报。"""
     if mode not in MODES:
         raise ArrangementError("不支持的编曲风格：%s" % mode)
     instrumental = mode in (MODE_INST_AUTO, MODE_INST_CONT)
+    density_mode = str(density or "balanced").lower()
+    if density_mode not in DENSITY_LABELS:
+        density_mode = "balanced"
     effective_mode = MODE_CONT if mode in (MODE_CONT, MODE_INST_CONT) else MODE_AUTO
     lead_label = "器乐主奏" if instrumental else "人声"
     ok, reason = available()
@@ -294,6 +345,19 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         final, built = _build_sheet(vocal_raw, bass_notes, other_notes, effective_mode, title, author, transcribed)
         built["stats"]["mode"] = mode
         built["stats"]["lead"] = lead_label
+        if inst_path:
+            before_n = len(final)
+            final = _thin_instrumental_notes(final, density_mode)
+            built["stats"]["densityMode"] = density_mode
+            built["stats"]["densityLabel"] = DENSITY_LABELS[density_mode]
+            built["stats"]["notesBeforeDensity"] = before_n
+            built["stats"]["notesAfterDensity"] = len(final)
+            built["stats"]["out_notes"] = len(final)
+            built["song"][0]["songNotes"] = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
+            # 若存在静态统计，修正器乐旋律保留统计（输出以精简后为准）
+            lead_kept = sum(1 for t, k in final)
+            if built["stats"].get("layers"):
+                lyr = dict(built["stats"]["layers"]); lead_kept = max(0, lead_kept - sum(int(v) for kk, v in lyr.items() if kk in ("bass", "harmony", "high")))
         if inst_path and "vocal" in built["stats"]["layers"]:
             built["stats"]["layers"]["lead"] = built["stats"]["layers"].pop("vocal", 0)
         out_dirp = Path(out_dir); out_dirp.mkdir(parents=True, exist_ok=True)
@@ -311,7 +375,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 "melody": {"total": int(stats.get("melody_total", 0)), "kept": int(stats.get("melody_kept", 0)), "rate": float(stats.get("melody_rate", 0))},
                 "arrangement": stats}
         notes = [(int(t), "1Key%d" % int(k)) for t, k in final]
-        report_lines = ["已生成光遇琴谱（" + ("纯音乐优先编曲" if inst_path else "人声优先编曲") + "）：" + str(out_path), "", "编曲风格：" + (title_label),
+        report_lines = ["已生成光遇琴谱（" + ("纯音乐优先编曲" if inst_path else "人声优先编曲") + "）：" + str(out_path), "", "编曲风格：" + (title_label) + ((" · 伴奏精简：" + DENSITY_LABELS[density_mode] + "（每组≤%d音，约%.1f音/秒；精简前%d→%d音）" % (DENSITY_TARGET[density_mode][1], DENSITY_TARGET[density_mode][0], int(stats.get("notesBeforeDensity", len(notes))), int(stats.get("notesAfterDensity", len(notes))))) if inst_path else ""),
                         "原始音符 %d → 输出音符 %d" % (int(stats.get("src_notes", 0)), len(notes)),
                         "分层：" + ", ".join("%s=%s" % (k, v) for k, v in stats.get("layers", {}).items()),
                         ("器乐音符保留（含主奏与低音伴奏） %d/%d（%.1f%%）" if inst_path else (lead_label + "旋律保留 %d/%d（%.1f%%）")) % (stats.get("melody_kept", 0), stats.get("melody_total", 0), stats.get("melody_rate", 0)),

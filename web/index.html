@@ -192,6 +192,15 @@
                 <option value="continuous_high">连续原声高音</option>
               </select>
             </div>
+            <div class="option-card option-select-card" id="card-arrangement-density">
+              <span class="option-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-sliders"/></svg></span>
+              <span class="option-copy"><span class="option-title">纯音乐 · 伴奏精简</span><span class="option-desc" id="opt-arrangement-density-desc">仅纯音乐优先编曲生效：伴奏太多太吵时选极简/适中，按主旋律+低音根音减薄；原样丰富保留全部多声部</span></span>
+              <select id="opt-arrangement-density" class="option-select-control" aria-label="纯音乐伴奏精简程度">
+                <option value="minimal">极简 · 主旋律+根音</option>
+                <option value="balanced" selected>适中（推荐）</option>
+                <option value="rich">原样丰富</option>
+              </select>
+            </div>
             <label class="option-card" for="opt-preview" id="card-preview">
               <input type="checkbox" class="switch-input" id="opt-preview">
               <span class="option-ico tint-violet" aria-hidden="true"><svg class="icon"><use href="#i-file-text"/></svg></span>

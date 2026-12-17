@@ -302,7 +302,7 @@ def main(payload_path: str) -> int:
             raise
 
     arrangement_mode = str(payload.get("arrangement") or "off").strip().lower()
-    if arrangement_mode in ("auto_chord", "continuous_high"):
+    if arrangement_mode in ("auto_chord", "continuous_high", "instrumental_auto_chord", "instrumental_continuous_high"):
         # 人声优先编曲：本机 Demucs 分轨 -> Basic Pitch 各轨提取 -> 自动和弦/连续高音编排；不走上行云端。
         from . import arrangement as ARR
         import tempfile as _tempfile

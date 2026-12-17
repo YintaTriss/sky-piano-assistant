@@ -21,6 +21,7 @@ from .jobs import JobError, TranscriptionJobs
 from .library import Library
 from .player import PlayerEngine, PlayerError
 
+PLAY_MODES = ("once", "sequence", "shuffle", "repeat_one")
 SKY_NOT_FOUND_MSG = "未检测到光遇游戏窗口，请先打开电脑端《光·遇》并进入游戏"
 
 _KIND_FILETYPES: dict[str, list[tuple[str, str]]] = {
@@ -61,14 +62,18 @@ class AppController:
         # 发布默认：后台演奏默认打开；同键保护默认关闭（好的原谱尽量原样弹，仅在漏音严重时再开启智能合并）。
         self._background_play: bool = True
         self._same_key_guard: str = "off"
+        self._play_mode: str = "once"
         try:
             _cfg = paths.load_config()
             self._background_play = bool(_cfg.get("backgroundPlay", True))
             _guard = str(_cfg.get("sameKeyGuard", "off") or "off").lower()
             self._same_key_guard = _guard if _guard in ("drop", "octave", "off") else "off"
+            _pmode = str(_cfg.get("playMode", "once") or "once").strip().lower()
+            self._play_mode = _pmode if _pmode in PLAY_MODES else "once"
         except Exception:
             self._background_play = True
             self._same_key_guard = "off"
+            self._play_mode = "once"
         self.library = library or Library(str(paths.builtin_library_dir()), str(paths.user_library_dir()), str(paths.favorites_path()))
         self.player = player or PlayerEngine()
         self._foreground_backend = self.player.key_backend
@@ -108,12 +113,13 @@ class AppController:
         return {
             "ok": True,
             "app": {"name": paths.APP_NAME, "version": paths.VERSION},
-            "hotkeys": {"start": "F5", "stop": "F7"},
+            "hotkeys": {"start": "F5", "pause": "F6", "stop": "F7"},
             "library": self._counts(),
             "engine": {"cloudLimitMinutes": 15, "local": local_info},
             "backgroundPlay": bool(self._background_play),
             "sameKeyGuard": str(self._same_key_guard),
             "sameKeyGuardMs": 300,
+            "playMode": str(self._play_mode),
         }
 
     def _sky_info(self) -> dict[str, Any]:
@@ -278,18 +284,31 @@ class AppController:
             status = self.player.status()
         except Exception as exc:
             status = {"state": "error", "songId": None, "title": "", "positionMs": 0, "durationMs": 0, "eventIndex": 0, "eventCount": 0, "countdownMs": 0, "message": "状态读取失败", "error": str(exc)}
-        return {"ok": True, "player": status, "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300}
+        return {"ok": True, "player": status, "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id, "playMode": str(self._play_mode), "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300}
 
     def _player_mode_payload(self) -> dict[str, Any]:
-        return {"ok": True, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300, "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+        return {"ok": True, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300, "playMode": str(self._play_mode), "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
 
     def set_player_mode(self, body: Any = None) -> dict[str, Any]:
         """切换演奏选项：background=后台 PostMessage；sameKeyGuard=同键快连保护（drop/octave/off）。"""
         body = body if isinstance(body, dict) else {}
         has_bg = "background" in body
         has_guard = "sameKeyGuard" in body
-        if not has_bg and not has_guard:
-            return _err("BAD_REQUEST", "缺少 background 或 sameKeyGuard 参数")
+        has_order = "playMode" in body
+        if not has_bg and not has_guard and not has_order:
+            return _err("BAD_REQUEST", "缺少 background、sameKeyGuard 或 playMode 参数")
+        if has_order:
+            order = str(body.get("playMode") or "").strip().lower()
+            if order not in PLAY_MODES:
+                return _err("BAD_REQUEST", "playMode 只能是 once、sequence、shuffle 或 repeat_one")
+            with self._lock:
+                self._play_mode = order
+            try:
+                cfg = paths.load_config()
+                cfg["playMode"] = order
+                paths.save_config(cfg)
+            except Exception:
+                pass
         if has_guard:
             mode = str(body.get("sameKeyGuard") or "").strip().lower()
             if mode not in ("drop", "octave", "off"):
@@ -489,7 +508,7 @@ class AppController:
             if self._hotkeys_ok:
                 return True, None
             try:
-                ok, err = self.hotkeys.register(self._on_hotkey_start, self._on_hotkey_stop, "F5", "F7")
+                ok, err = self.hotkeys.register(self._on_hotkey_start, self._on_hotkey_stop, "F5", "F7", pause_cb=self._on_hotkey_pause, pause_key="F6")
             except Exception as exc:
                 ok, err = False, str(exc)
             self._hotkeys_ok = bool(ok)
@@ -503,6 +522,17 @@ class AppController:
                 self._set_notice(str((res.get("error") or {}).get("message") or "无法开始演奏"), "warn")
         except Exception as exc:
             self._set_notice("开始演奏失败：%s" % exc, "error")
+
+    def _on_hotkey_pause(self) -> None:
+        """F6：演奏中暂停；暂停中继续（等价于点击暂停/继续按钮）。"""
+        try:
+            st = str(self.player.status().get("state") or "")
+            if st == "playing":
+                self.pause()
+            elif st == "paused":
+                self.resume()
+        except Exception:
+            pass
 
     def _on_hotkey_stop(self) -> None:
         try:

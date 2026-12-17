@@ -99,7 +99,7 @@ def test_bootstrap_and_static(app):
     st, d = call(app.base, "GET", "/api/bootstrap")
     assert d["ok"] is True
     assert d["app"]["name"] == "Sky弹琴助手"
-    assert d["hotkeys"] == {"start": "F5", "stop": "F7"}
+    assert d["hotkeys"] == {"start": "F5", "pause": "F6", "stop": "F7"}
     assert d["library"]["all"] == 2 and d["library"]["mine"] == 0 and d["library"]["favorites"] == 0
     assert d["library"]["skipped"] >= 1  # 坏谱.json 被跳过
     assert d["engine"]["cloudLimitMinutes"] == 15

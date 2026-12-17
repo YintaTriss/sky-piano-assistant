@@ -93,6 +93,7 @@
     <div class="side-tip" aria-label="快捷键提示">
       <div class="side-tip-title"><svg class="icon"><use href="#i-sparkles"/></svg>快捷演奏</div>
       <div class="side-tip-row"><span>开始 / 继续演奏</span><kbd class="kbd" data-hotkey="start">F5</kbd></div>
+      <div class="side-tip-row"><span>暂停 / 继续演奏</span><kbd class="kbd" data-hotkey="pause">F6</kbd></div>
       <div class="side-tip-row"><span>随时停止演奏</span><kbd class="kbd" data-hotkey="stop">F7</kbd></div>
     </div>
 
@@ -170,13 +171,24 @@
               <span class="option-copy"><span class="option-title">仅保留钢琴轨</span><span class="option-desc">云端转谱时只保留钢琴轨（本地转谱不区分乐器）</span></span>
               <span class="switch" aria-hidden="true"></span>
             </label>
-            <div class="option-card option-select-card" id="card-arrangement">
-              <span class="option-ico tint-mint" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"/></svg></span>
-              <span class="option-copy"><span class="option-title">人声优先编曲</span><span class="option-desc" id="opt-arrangement-desc">整首在本机分离人声、低音与伴奏，再生成带伴奏的琴谱；更慢但更好听，推荐自动和弦高音</span></span>
-              <select id="opt-arrangement" class="option-select-control" aria-label="人声优先编曲风格">
+            <label class="option-card arrangement-priority-card" for="opt-vocal-arrangement" id="card-vocal-arrangement">
+              <input type="checkbox" class="switch-input" id="opt-vocal-arrangement" checked>
+              <span class="option-ico tint-mint" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
+              <span class="option-copy"><span class="option-title">人声优先编曲<span class="option-title-note">（人声歌曲时推荐）</span></span><span class="option-desc">整首在本机分离人声、低音与伴奏，以人声主旋律编排；与纯音乐优先编曲只能二选一</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <label class="option-card arrangement-priority-card" for="opt-instrument-arrangement" id="card-instrument-arrangement">
+              <input type="checkbox" class="switch-input" id="opt-instrument-arrangement">
+              <span class="option-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+              <span class="option-copy"><span class="option-title">纯音乐优先编曲</span><span class="option-desc">适合无人声的器乐 / 钢琴 / 电音纯音乐：分离低音与伴奏轨，从器乐主奏提取旋律并编排</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <div class="option-card option-select-card" id="card-arrangement-style">
+              <span class="option-ico tint-sky" aria-hidden="true"><svg class="icon"><use href="#i-sliders"/></svg></span>
+              <span class="option-copy"><span class="option-title">编曲 · 高音伴奏风格</span><span class="option-desc" id="opt-arrangement-desc">仅当人声优先或纯音乐优先开启时生效；两个都关闭则走原始转谱，不上传云端</span></span>
+              <select id="opt-arrangement-style" class="option-select-control" aria-label="高音伴奏风格">
                 <option value="auto_chord">自动和弦高音（推荐）</option>
                 <option value="continuous_high">连续原声高音</option>
-                <option value="off">关闭 · 原始转谱</option>
               </select>
             </div>
             <label class="option-card" for="opt-preview" id="card-preview">
@@ -483,6 +495,15 @@
                   <option value="octave">八度补节奏</option>
                 </select>
               </div>
+              <div class="play-mode-row play-order-row" id="play-order-row">
+                <div class="play-mode-copy"><span class="play-mode-title">演奏播放模式</span><span class="play-mode-desc" id="play-mode-desc2">播放完当前曲目后停止（默认）；顺序/随机按当前曲库列表</span></div>
+                <select class="play-guard-select play-order-select" id="opt-play-mode" aria-label="演奏播放模式" title="同时只会启用一种播放模式">
+                  <option value="once" selected>播放完停止（默认）</option>
+                  <option value="sequence">顺序播放</option>
+                  <option value="shuffle">随机播放</option>
+                  <option value="repeat_one">单曲循环</option>
+                </select>
+              </div>
               <div class="progress-wrap" id="progress-wrap" data-state="idle">
                 <div class="progress-label">演奏进度 <span>可拖动到任意位置，点开始从所选位置弹奏</span></div>
                 <div class="play-progress-hit">
@@ -493,10 +514,10 @@
               </div>
               <div class="controls" id="play-controls">
                 <button type="button" class="btn-play" id="btn-play" data-mode="play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-play-text">开始演奏</span><kbd class="kbd-on-primary" id="kbd-play">F5</kbd></button>
-                <button type="button" class="btn-ctl" id="btn-pause" title="暂停演奏"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
+                <button type="button" class="btn-ctl" id="btn-pause" title="暂停演奏"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span><kbd class="kbd-soft" id="kbd-pause">F6</kbd></button>
                 <button type="button" class="btn-ctl btn-stop" id="btn-stop" title="停止演奏"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>停止</span><kbd class="kbd-soft" id="kbd-stop">F7</kbd></button>
               </div>
-              <p class="play-hint" id="play-hint"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span id="play-hint-text">开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="stop">F7</b> 可随时停止。</span></p>
+              <p class="play-hint" id="play-hint"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span id="play-hint-text">开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="pause">F6</b> 暂停/继续，按 <b data-hotkey="stop">F7</b> 可随时停止。</span></p>
             </div>
           </div>
         </section>

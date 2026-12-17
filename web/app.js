@@ -38,6 +38,27 @@
   function saveRequestPrefs(req) {
     try { window.localStorage.setItem(STORE_LAST_REQUEST, JSON.stringify({ exportPng: !!req.exportPng, pianoOnly: !!req.pianoOnly, preview: !!req.preview, alwaysLocal: !!req.alwaysLocal, arrangement: req.arrangement || 'auto_chord' })); } catch (e) { /* ignore */ }
   }
+  function arrangementParts(mode) {
+    var m = String(mode || '');
+    if (m === 'continuous_high') return { vocal: true, inst: false, style: 'continuous_high' };
+    if (m === 'auto_chord') return { vocal: true, inst: false, style: 'auto_chord' };
+    if (m === 'instrumental_continuous_high') return { vocal: false, inst: true, style: 'continuous_high' };
+    if (m === 'instrumental_auto_chord') return { vocal: false, inst: true, style: 'auto_chord' };
+    return { vocal: false, inst: false, style: 'auto_chord' };
+  }
+  function syncArrangementUI() {
+    var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement'), s = $('opt-arrangement-style'), row = $('card-arrangement-style');
+    var any = !!((v && v.checked) || (i && i.checked));
+    if (row) row.classList.toggle('is-disabled', !any);
+    if (s) s.disabled = false;
+    if (v) v.setAttribute('aria-checked', v.checked ? 'true' : 'false');
+    if (i) i.setAttribute('aria-checked', i.checked ? 'true' : 'false');
+  }
+  function setArrangementMode(mode) {
+    var p = arrangementParts(mode);
+    var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement'), s = $('opt-arrangement-style');
+    if (v) v.checked = !!p.vocal; if (i) i.checked = !!p.inst; if (s) s.value = p.style; syncArrangementUI();
+  }
   function applyRequestPrefs() {
     var p = S.jobReqPrefs;
     if (!p || typeof p !== 'object') return;
@@ -46,8 +67,7 @@
       var el = $(pair[0]);
       if (el && !el.disabled && typeof p[pair[1]] === 'boolean') el.checked = p[pair[1]];
     });
-    var arrSel = $('opt-arrangement');
-    if (arrSel && typeof p.arrangement === 'string' && (p.arrangement === 'auto_chord' || p.arrangement === 'continuous_high' || p.arrangement === 'off')) arrSel.value = p.arrangement;
+    if (typeof p.arrangement === 'string') setArrangementMode(p.arrangement); else syncArrangementUI();
   }
 
   var S = {
@@ -76,6 +96,10 @@
     engineLocal: null,
     backgroundPlay: true,
     sameKeyGuard: 'off',
+    playMode: 'once',
+    autoNextTimer: null,
+    autoNextHandled: false,
+    autoAdvancing: false,
     audition: null,
     auditionLoading: false,
     auditionStartMs: 0,
@@ -112,7 +136,7 @@
     jobInFlight: false,
     jobFailures: 0,
     dropDepth: 0,
-    hotkeys: { start: 'F5', stop: 'F7' },
+    hotkeys: { start: 'F5', pause: 'F6', stop: 'F7' },
     elapsedTimer: null,
     kbTimer: null,
     keyEls: []
@@ -367,8 +391,10 @@
 
   function applyHotkeys() {
     qsa('[data-hotkey="start"]').forEach(function (el) { el.textContent = S.hotkeys.start; });
+    qsa('[data-hotkey="pause"]').forEach(function (el) { el.textContent = S.hotkeys.pause || 'F6'; });
     qsa('[data-hotkey="stop"]').forEach(function (el) { el.textContent = S.hotkeys.stop; });
     var kp = $('kbd-play'); if (kp) kp.textContent = S.hotkeys.start;
+    var kpa = $('kbd-pause'); if (kpa) kpa.textContent = S.hotkeys.pause || 'F6';
     var ks = $('kbd-stop'); if (ks) ks.textContent = S.hotkeys.stop;
   }
 
@@ -380,10 +406,13 @@
     var abv = $('about-version'); if (abv) abv.textContent = 'v' + S.version;
     var hk = (data && data.hotkeys && typeof data.hotkeys === 'object') ? data.hotkeys : {};
     if (hk.start) S.hotkeys.start = String(hk.start);
+    if (hk.pause) S.hotkeys.pause = String(hk.pause);
     if (hk.stop) S.hotkeys.stop = String(hk.stop);
     if (Object.prototype.hasOwnProperty.call(data || {}, 'backgroundPlay')) S.backgroundPlay = !!(data && data.backgroundPlay);
     if (Object.prototype.hasOwnProperty.call(data || {}, 'sameKeyGuard')) S.sameKeyGuard = normalizeGuardMode(data && data.sameKeyGuard);
+    if (Object.prototype.hasOwnProperty.call(data || {}, 'playMode')) S.playMode = normalizePlayMode(data && data.playMode);
     applyHotkeys();
+    syncPlayModeUI();
     syncBackgroundUI();
     if (data && data.library && typeof data.library === 'object') updateCounts(data.library);
     var eng = (data && data.engine && typeof data.engine === 'object') ? data.engine : null;
@@ -784,7 +813,10 @@
     var exportPng = $('opt-export-png').checked;
     var preview = $('opt-preview').checked;
     var alwaysLocal = !!($('opt-always-local') && $('opt-always-local').checked);
-    var arrangement = ($('opt-arrangement') && $('opt-arrangement').value) || 'auto_chord';
+    var vocalArr = !!($('opt-vocal-arrangement') && $('opt-vocal-arrangement').checked);
+    var instArr = !!($('opt-instrument-arrangement') && $('opt-instrument-arrangement').checked);
+    var arrStyle = ($('opt-arrangement-style') && $('opt-arrangement-style').value) === 'continuous_high' ? 'continuous_high' : 'auto_chord';
+    var arrangement = vocalArr ? arrStyle : (instArr ? ('instrumental_' + arrStyle) : 'off');
     var pngMode = ($('png-mode-numbers') && $('png-mode-numbers').checked) ? 'numbers' : 'keys';
     var pngLight = $('opt-png-light').checked;
     var pngMaxRows = normalizeNumberInput($('png-max-rows'), 1, 30, 8, 0);
@@ -1095,7 +1127,7 @@
 
   function jobArrangement(job) {
     var a = (job && job.arrangement) || (S.jobReqPrefs && S.jobReqPrefs.arrangement) || 'off';
-    a = String(a || 'off'); return (a === 'auto_chord' || a === 'continuous_high') ? a : 'off';
+    a = String(a || 'off'); return (a === 'auto_chord' || a === 'continuous_high' || a === 'instrumental_auto_chord' || a === 'instrumental_continuous_high') ? a : 'off';
   }
   function jobIsLocalOnly(job) { return !!(job && job.alwaysLocal) || !!jobArrangement(job); }
   function jobStageLabels(job) {
@@ -1815,7 +1847,7 @@
     var desc = $('play-mode-desc');
     if (desc) desc.textContent = on ? '已开启：不置顶、不切换窗口，直接向光遇窗口发送按键（可把助手最小化/切到别的窗口）' : '开启后不置顶、不切换窗口，直接向光遇窗口发送按键';
     var hint = $('play-hint-text');
-    if (hint) hint.innerHTML = on ? '后台演奏已开启：不会置顶或切换窗口，按键直接发送到光遇窗口；按 <b data-hotkey="stop">F7</b> 可随时停止。' : '开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="stop">F7</b> 可随时停止。';
+    if (hint) hint.innerHTML = on ? '后台演奏已开启：不会置顶或切换窗口，按键直接发送到光遇窗口；按 <b data-hotkey="pause">F6</b> 暂停/继续，按 <b data-hotkey="stop">F7</b> 可随时停止。' : '开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="pause">F6</b> 暂停/继续，按 <b data-hotkey="stop">F7</b> 可随时停止。';
     var cd = $('countdown-label-text');
     if (cd) cd.textContent = on ? '即将开始演奏 · 后台模式，无需切换窗口' : '即将开始演奏 · 请保持光遇窗口在前台';
     applyHotkeys();
@@ -1856,9 +1888,83 @@
     toast(text, level);
   }
 
+  function normalizePlayMode(mode) {
+    var m = String(mode || 'once'); return (m === 'once' || m === 'sequence' || m === 'shuffle' || m === 'repeat_one') ? m : 'once';
+  }
+  function playModeText(mode) {
+    mode = normalizePlayMode(mode);
+    return mode === 'sequence' ? '顺序播放' : (mode === 'shuffle' ? '随机播放' : (mode === 'repeat_one' ? '单曲循环' : '播放完停止（默认）'));
+  }
+  function playModeDesc(mode) {
+    mode = normalizePlayMode(mode);
+    if (mode === 'sequence') return '按当前曲库列表顺序自动演奏下一首；到最后一首后停止';
+    if (mode === 'shuffle') return '每首播完后从当前列表随机抽取下一首（尽量不立刻重复当前曲）';
+    if (mode === 'repeat_one') return '当前曲目演奏完后自动从头再弹一遍，直到按停止或切换模式';
+    return '播放完当前曲目后停止（默认）；顺序/随机按当前曲库列表';
+  }
+  function syncPlayModeUI() {
+    var m = normalizePlayMode(S.playMode);
+    var sel = $('opt-play-mode'); if (sel && sel.value !== m) sel.value = m;
+    var d = $('play-mode-desc2'); if (d) d.textContent = playModeDesc(m);
+  }
+  async function setPlayMode(mode) {
+    var next = normalizePlayMode(mode); var prev = normalizePlayMode(S.playMode);
+    S.playMode = next; syncPlayModeUI();
+    try {
+      var data = await request('/api/player/mode', { method: 'POST', json: { playMode: next }, timeout: 10000 });
+      if (!data.ok) throw apiError(data, '切换播放模式失败');
+      S.playMode = normalizePlayMode(data.playMode); syncPlayModeUI();
+      applyPlayerPayload({ player: data.player, sky: data.sky, notice: data.notice, selectedId: data.selectedId, backgroundPlay: data.backgroundPlay, sameKeyGuard: data.sameKeyGuard, playMode: data.playMode });
+      updatePlayerDisplay();
+      toast('播放模式：' + playModeText(S.playMode), 'info', { ttl: 2400 });
+    } catch (err) { S.playMode = prev; syncPlayModeUI(); toast('切换播放模式失败：' + (err && err.message ? err.message : err), 'error'); }
+  }
+  function songTitleById(id) {
+    var sid = String(id); var song = S.songCache.get(sid); if (song && song.title) return song.title;
+    var items = (S.library && S.library.items) || []; for (var i = 0; i < items.length; i++) { if (String(items[i].id) === sid) return items[i].title || '未命名曲谱'; }
+    return '未命名曲谱';
+  }
+  function maybeAutoAdvanceAfterFinish(p) {
+    var mode = normalizePlayMode(S.playMode);
+    if (mode === 'once') return;
+    var currentId = (p && p.songId) ? String(p.songId) : ((S.selectedId !== null && S.selectedId !== undefined) ? String(S.selectedId) : '');
+    var items = (S.library && S.library.items) || [];
+    var ids = items.map(function (x) { return String(x.id); });
+    var nextId = null;
+    if (mode === 'repeat_one') { nextId = currentId || ids[0] || null; if (!nextId) return; }
+    else if (mode === 'sequence') {
+      if (!ids.length) { toast('顺序播放：当前曲库列表为空，已停止', 'info', { ttl: 3000 }); return; }
+      var idx = ids.indexOf(currentId); nextId = idx >= 0 ? (ids[idx + 1] || null) : ids[0];
+      if (!nextId) { toast('顺序播放：已经是当前列表的最后一首，演奏结束', 'info', { ttl: 3600 }); return; }
+    } else if (mode === 'shuffle') {
+      if (!ids.length) { toast('随机播放：当前曲库列表为空，已停止', 'info', { ttl: 3000 }); return; }
+      if (ids.length === 1) nextId = ids[0];
+      else { var pool = ids.filter(function (id) { return id !== currentId; }); nextId = pool[Math.floor(Math.random() * pool.length)] || ids[0]; }
+    }
+    if (!nextId) return;
+    var nextTitle = songTitleById(nextId);
+    var note = mode === 'repeat_one' ? ('单曲循环：重新演奏《' + nextTitle + '》') : ((mode === 'shuffle' ? '随机播放：下一首《' : '顺序播放：下一首《') + nextTitle + '》');
+    toast(note, 'info', { ttl: 2400 });
+    if (S.autoNextTimer) clearTimeout(S.autoNextTimer);
+    S.autoNextTimer = setTimeout(async function () {
+      S.autoNextTimer = null;
+      if (S.autoAdvancing) return;
+      if (!S.player || S.player.state !== 'finished') return;
+      if (normalizePlayMode(S.playMode) === 'once') return;
+      S.autoAdvancing = true;
+      try {
+        S.playStartMs = 0; S.playingAfterScrub = false;
+        if (S.selectedId === null || String(S.selectedId) !== String(nextId)) await selectSong(nextId);
+        await startPlaying(nextId, 0);
+      } catch (err) {
+        toast('自动播放下一首失败：' + (err && err.message ? err.message : err), 'error');
+      } finally { S.autoAdvancing = false; }
+    }, 180);
+  }
   function applyPlayerPayload(data, opts) {
     opts = opts || {};
     if (!data || typeof data !== 'object') return;
+    var prevState = S.player ? S.player.state : 'idle';
     if (data.player && typeof data.player === 'object') {
       S.player = normalizePlayer(data.player);
       S.playerStamp = performance.now();
@@ -1876,6 +1982,10 @@
       S.sameKeyGuard = normalizeGuardMode(data.sameKeyGuard);
       syncGuardUI();
     }
+    if (Object.prototype.hasOwnProperty.call(data, 'playMode')) {
+      S.playMode = normalizePlayMode(data.playMode);
+      syncPlayModeUI();
+    }
     if (opts.allowSelection !== false && S.selectionPending === null && data.selectedId !== undefined) {
       var startedAt = opts.requestStartedAt || 0;
       var serverSel = (data.selectedId === null || data.selectedId === undefined || data.selectedId === '') ? null : String(data.selectedId);
@@ -1887,6 +1997,8 @@
       }
     }
     syncPlayerCard();
+    if (S.player.state !== 'finished') S.autoNextHandled = false;
+    else if (prevState !== 'finished' && !S.autoNextHandled) { S.autoNextHandled = true; maybeAutoAdvanceAfterFinish(S.player); }
   }
 
   function updateSkyUI() {
@@ -2049,7 +2161,7 @@
     if (displayState === 'counting') { statusText = (other ? '即将演奏其他曲目《' : '即将开始《') + titleText + '》…'; tone = 'counting'; }
     else if (displayState === 'playing') { statusText = (other ? '正在演奏其他曲目《' : '正在演奏《') + titleText + '》'; tone = 'playing'; }
     else if (displayState === 'paused') { statusText = '已暂停《' + titleText + '》'; extra = '按 ' + S.hotkeys.start + ' 继续'; tone = 'paused'; }
-    else if (displayState === 'finished') { statusText = '演奏结束！'; extra = '太棒了，再来一遍？'; tone = 'finished'; }
+    else if (displayState === 'finished') { statusText = '演奏结束！'; var _pm = normalizePlayMode(S.playMode); extra = _pm === 'repeat_one' ? '单曲循环 · 即将重新演奏…' : (_pm === 'shuffle' ? '随机播放 · 准备下一首…' : (_pm === 'sequence' ? '顺序播放 · 准备下一首…' : '播放完停止（默认）· 按 ' + S.hotkeys.start + ' 可再弹一遍')); tone = 'finished'; }
     else if (displayState === 'stopped') { statusText = '已停止演奏'; tone = 'stopped'; }
     else if (displayState === 'error') { statusText = p.error || p.message || '演奏出现异常，请稍后重试'; tone = 'error'; }
     else if (displayState === 'idle') { statusText = '准备就绪'; extra = '按 ' + S.hotkeys.start + ' 开始演奏'; tone = 'idle'; }
@@ -2357,6 +2469,11 @@
     try { await startPlaying(id, startMs); } finally { S.controlBusy = false; updatePlayerDisplay(); }
   }
   function triggerStop() { stopPlayback(); }
+  function togglePauseHotkey() {
+    var st = (S.player && S.player.state) || '';
+    if (st === 'playing') pausePlayback();
+    else if (st === 'paused') resumePlayback();
+  }
 
   /* ---------- 15 键键盘的纯前端律动（装饰性质，按本地时间轴推算） ---------- */
   function clearLitKeys() {
@@ -2407,7 +2524,7 @@
 
   /* ---------- /api/player 轮询：自适应间隔、失败静默重试、不重叠请求 ---------- */
   function computePlayerDelay() {
-    if (document.hidden) return 2200;
+    if (document.hidden) return (S.playMode !== 'once' && isEngineActive(S.player.state)) ? 700 : 2200;
     var active = isEngineActive(S.player.state);
     if (S.view === 'player') return active ? 280 : 950;
     return active ? 750 : 1700;
@@ -2548,11 +2665,13 @@
       if (key === 'Tab') { trapAboutFocus(e); return; }
       if (key !== 'F7') return;
     }
-    if (key === 'F5' || key === 'F7') {
+    if (key === 'F5' || key === 'F6' || key === 'F7') {
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       e.preventDefault();
       if (e.repeat) return;
-      if (key === 'F5') triggerPlay(); else triggerStop();
+      if (key === 'F5') triggerPlay();
+      else if (key === 'F6') togglePauseHotkey();
+      else triggerStop();
       return;
     }
     if (key === 'Escape') {
@@ -2688,6 +2807,11 @@
     if (bgToggle) bgToggle.addEventListener('change', function () { setBackgroundMode(!!bgToggle.checked); });
     var guardSelect = $('opt-same-key-guard');
     if (guardSelect) guardSelect.addEventListener('change', function () { setSameKeyGuard(guardSelect.value); });
+    var playModeSel = $('opt-play-mode');
+    if (playModeSel) playModeSel.addEventListener('change', function () { setPlayMode(playModeSel.value); });
+    var vocalArrCb = $('opt-vocal-arrangement'), instArrCb = $('opt-instrument-arrangement');
+    if (vocalArrCb) vocalArrCb.addEventListener('change', function () { if (vocalArrCb.checked && instArrCb) instArrCb.checked = false; syncArrangementUI(); });
+    if (instArrCb) instArrCb.addEventListener('change', function () { if (instArrCb.checked && vocalArrCb) vocalArrCb.checked = false; syncArrangementUI(); });
     var auditBtn = $('btn-audition');
     if (auditBtn) auditBtn.addEventListener('click', function () { toggleAudition(); });
     var audSeekEl = $('audition-seek');

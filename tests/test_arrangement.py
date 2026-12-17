@@ -28,6 +28,10 @@ def test_worker_accepts_arrangement_modes_in_request(tmp_path):
     assert auto["arrangement"]=="auto_chord"
     cont=normalize_request({"source":str(p),"arrangement":"continuous_high"})
     assert cont["arrangement"]=="continuous_high"
+    inst=normalize_request({"source":str(p),"arrangement":"instrumental_auto_chord"})
+    assert inst["arrangement"]=="instrumental_auto_chord"
+    inst2=normalize_request({"source":str(p),"arrangement":"instrumental_continuous_high"})
+    assert inst2["arrangement"]=="instrumental_continuous_high"
     try:
         normalize_request({"source":str(p),"arrangement":"something_else"})
         assert False, "bad arrangement should be rejected"

@@ -145,8 +145,8 @@ def normalize_request(req: Any) -> dict[str, Any]:
     piano_only = _as_bool(req.get("pianoOnly"), False)
     always_local = _as_bool(req.get("alwaysLocal"), False)
     arrangement = str(req.get("arrangement") or "off").strip().lower()
-    if arrangement not in ("off", "auto_chord", "continuous_high"):
-        raise JobError("BAD_REQUEST", "编曲风格只能是 auto_chord、continuous_high 或 off")
+    if arrangement not in ("off", "auto_chord", "continuous_high", "instrumental_auto_chord", "instrumental_continuous_high"):
+        raise JobError("BAD_REQUEST", "编曲风格只能是 auto_chord、continuous_high、instrumental_auto_chord、instrumental_continuous_high 或 off")
     export_png = _as_bool(req.get("exportPng"), False)
     png_mode = str(req.get("pngMode") or "keys").strip().lower()
     if png_mode not in ("keys", "numbers"):

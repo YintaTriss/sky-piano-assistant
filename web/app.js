@@ -2060,9 +2060,9 @@
     var counting = pState === 'counting';
     var overlay = $('countdown-overlay');
     if (overlay) overlay.hidden = !counting;
-    var kbPanel = $('keyboard-panel'); if (kbPanel) kbPanel.classList.toggle('is-playing', pState === 'playing');
+    var kbPanel = $('keyboard-panel'); if (kbPanel) kbPanel.classList.toggle('is-playing', pState === 'playing' || !!S.audition);
     var tip = $('kb-tip');
-    if (tip) tip.textContent = pState === 'playing' ? '随演奏律动中' : (pState === 'counting' ? '准备开始…' : (pState === 'paused' ? '已暂停' : '键位示意'));
+    if (tip) tip.textContent = S.audition ? '试听原谱中 · 琴键随音符亮起' : (pState === 'playing' ? '随演奏律动中' : (pState === 'counting' ? '准备开始…' : (pState === 'paused' ? '已暂停' : '键位示意')));
     if (counting) {
       var cd = Math.max(0, Number(p.countdownMs) || 0);
       S.countdownMax = Math.max(S.countdownMax || 0, cd, 3000);
@@ -2189,6 +2189,9 @@
     var shownMs = active ? (S.auditionDragging ? S.auditionDragMs : (st.elapsedMs || 0)) : (S.auditionDragging ? S.auditionDragMs : (S.auditionStartMs || 0));
     shownMs = clampMs(shownMs, dur);
     if (btn) { btn.disabled = !active && (!!S.auditionLoading || engineActive || !!S.controlBusy); btn.classList.toggle('is-playing', active); btn.setAttribute('aria-pressed', active ? 'true' : 'false'); }
+    var kbP = $('keyboard-panel'), kbT = $('kb-tip');
+    if (kbP) kbP.classList.toggle('is-playing', active || (isEngineActive(S.player && S.player.state)));
+    if (kbT) { if (active) kbT.textContent = '试听原谱中 · 琴键随音符亮起'; else if (!isEngineActive(S.player && S.player.state)) kbT.textContent = '键位示意'; }
     if (txt) {
       if (active) { txt.textContent = '■ 停止试听 · ' + formatPlayTime(shownMs) + ' / ' + formatPlayTime(dur); }
       else if (S.auditionLoading) txt.textContent = '正在读取原谱…';
@@ -2336,11 +2339,31 @@
       if (S.keyEls[i].classList.contains('is-lit')) S.keyEls[i].classList.remove('is-lit');
     }
   }
+  var AUDITION_KEY_ORDER = 'YUIOPHJKL;NM,./';
+  var AUDITION_KEY_INDEX = {}; for (var _aki = 0; _aki < AUDITION_KEY_ORDER.length; _aki++) AUDITION_KEY_INDEX[AUDITION_KEY_ORDER.charAt(_aki)] = _aki;
+  function auditionLitKeys(notes, nowMs) {
+    // 试听态：按谱面真实音符亮起对应琴键（保持约 230ms，连续和弦/快音会自然叠亮）
+    var lit = {}; if (!notes || !notes.length) return lit; var hold = 230; var t = Number(nowMs) || 0;
+    for (var i = 0; i < notes.length; i++) {
+      var nt = Number(notes[i][0]); if (nt > t + 2) break; if (t - nt <= hold) { var ki = AUDITION_KEY_INDEX[notes[i][1]]; if (ki !== undefined) lit[ki] = true; }
+    }
+    return lit;
+  }
   function tickKeyboard() {
     if (!S.keyEls.length) S.keyEls = qsa('#sky-keyboard .key');
     var els = S.keyEls;
     if (!els.length) return;
     if (S.view !== 'player' || REDUCED_MOTION) { clearLitKeys(); return; }
+    var st = S.audition;
+    if (st) {
+      var shownMs = S.auditionDragging ? (Number(S.auditionDragMs) || 0) : (Number(st.elapsedMs) || 0);
+      var lit = auditionLitKeys(st.notes, shownMs);
+      for (var ki = 0; ki < els.length; ki++) {
+        var onA = !!lit[ki];
+        if (els[ki].classList.contains('is-lit') !== onA) els[ki].classList.toggle('is-lit', onA);
+      }
+      return;
+    }
     var p = S.player;
     if (p.state !== 'playing') { clearLitKeys(); return; }
     var elapsed = p.positionMs + Math.max(0, Math.min(420, performance.now() - S.playerStamp));

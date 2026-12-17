@@ -8,7 +8,7 @@
   var BACKSLASH = String.fromCharCode(92);
   var NOTE_SHORT = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
   var STAGES = ['audio', 'transcribe', 'sheet', 'png'];
-  var STAGE_LABELS = { prepare: '准备中', audio: '获取音频', transcribe: '云端转谱', sheet: '生成琴谱', png: '导出图片', done: '完成' };
+  var STAGE_LABELS = { prepare: '准备中', audio: '获取音频', transcribe: '转谱', sheet: '生成琴谱', png: '导出图片', done: '完成' };
   var KEYBOARD_PATTERN = [0, 2, 4, 7, 9, 12, 14, 11, 8, 5, 3, 1, 6, 8, 10, 13, 11, 9, 7, 4, 2, 5, 8, 10, 12, 14, 9, 6, 3, 1];
   var RING_CIRCUMFERENCE = 2 * Math.PI * 52;
   var TOAST_ICONS = { success: 'check-circle', error: 'x-circle', info: 'info', warn: 'alert-triangle' };
@@ -846,7 +846,7 @@
       S.lastLogsText = '';
       S.lastJobId = null;
       S.jobPhase = 'idle';
-      S.jobReqPrefs = { exportPng: req.exportPng, pianoOnly: req.pianoOnly, preview: req.preview, alwaysLocal: req.alwaysLocal };
+      S.jobReqPrefs = { exportPng: req.exportPng, pianoOnly: req.pianoOnly, preview: req.preview, alwaysLocal: req.alwaysLocal, arrangement: req.arrangement || 'auto_chord' };
       saveRequestPrefs(req);
       applyJob(data.job || null, { freshlySubmitted: true });
       scheduleJobPoll(document.hidden ? 900 : 330);
@@ -1093,12 +1093,30 @@
     return states;
   }
 
+  function jobArrangement(job) {
+    var a = (job && job.arrangement) || (S.jobReqPrefs && S.jobReqPrefs.arrangement) || 'off';
+    a = String(a || 'off'); return (a === 'auto_chord' || a === 'continuous_high') ? a : 'off';
+  }
+  function jobIsLocalOnly(job) { return !!(job && job.alwaysLocal) || !!jobArrangement(job); }
+  function jobStageLabels(job) {
+    var labels = {}; for (var k in STAGE_LABELS) labels[k] = STAGE_LABELS[k];
+    var arr = jobArrangement(job);
+    if (arr !== 'off') { labels.transcribe = '本机分离与编曲'; labels.audio = '获取音频'; }
+    else if (job && job.alwaysLocal) { labels.transcribe = '本地转谱'; }
+    else { labels.transcribe = '转谱（自动选引擎）'; }
+    return labels;
+  }
   function stageDefaultMessage(job) {
-    if (job.stageMessage) return job.stageMessage;
+    var arr = jobArrangement(job);
+    if (job.stageMessage) {
+      var m0 = String(job.stageMessage);
+      if (arr !== 'off' && job.stage === 'transcribe' && /^正在转谱（音频 → MIDI）/.test(m0)) return '正在本机分离人声、低音与伴奏并编排（不会上传云端）…';
+      return job.stageMessage;
+    }
     switch (job.stage) {
       case 'prepare': return '正在准备任务…';
       case 'audio': return '正在获取音频…';
-      case 'transcribe': return '正在转谱，请稍候…';
+      case 'transcribe': return arr !== 'off' ? '正在本机分离人声、低音与伴奏并编排（不会上传云端）…' : ((job && job.alwaysLocal) ? '正在本机转谱，请稍候…' : '正在转谱，请稍候…');
       case 'sheet': return '正在生成琴谱…';
       case 'png': return '正在导出图片…';
       case 'done': return '即将完成…';
@@ -1113,6 +1131,8 @@
     if (guide) guide.hidden = true;
     S.logsOpen = false;
     S.lastLogsText = '';
+    var labels = jobStageLabels(job); var arrMode = jobArrangement(job); var localOnly = jobIsLocalOnly(job);
+    var runIcon = arrMode !== 'off' ? 'sliders' : (job && job.alwaysLocal ? 'keyboard' : 'cloud-upload');
     var stepsHtml = STAGES.map(function (st, i) {
       return '<li class="step" data-stage="' + st + '" data-testid="step-' + st + '">' +
         '<span class="step-dot" aria-hidden="true"><span class="step-num">' + (i + 1) + '</span>' +
@@ -1120,13 +1140,13 @@
         '<svg class="icon step-cross"><use href="#i-x"></use></svg>' +
         '<svg class="icon step-dash"><use href="#i-minus"></use></svg>' +
         '<span class="step-spin"></span></span>' +
-        '<span class="step-label">' + STAGE_LABELS[st] + '</span></li>';
+        '<span class="step-label">' + labels[st] + '</span></li>';
     }).join('');
     var html = [
       '<section class="card status-card running-card" id="running-card" data-testid="job-running" aria-label="正在扒谱">',
       '  <div class="status-head">',
-      '    <div class="status-ico is-running" aria-hidden="true">' + icon('cloud-upload') + '</div>',
-      '    <div class="status-head-copy"><div class="status-kicker">TRANSCRIBING</div><h2 class="status-title">正在扒谱<span class="dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></h2></div>',
+      '    <div class="status-ico is-running" aria-hidden="true">' + icon(runIcon) + '</div>',
+      '    <div class="status-head-copy"><div class="status-kicker">' + (arrMode !== 'off' ? 'LOCAL ARRANGEMENT' : (localOnly ? 'LOCAL TRANSCRIBING' : 'TRANSCRIBING')) + '</div><h2 class="status-title">' + (arrMode !== 'off' ? '正在本机分离与编曲' : '正在扒谱') + '<span class="dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></h2></div>',
       '    <div class="elapsed-chip" title="本任务已耗时"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg><span>已耗时</span><strong id="job-elapsed">0.0 秒</strong></div>',
       '  </div>',
       '  <ol class="steps" id="job-steps" aria-label="扒谱步骤">' + stepsHtml + '</ol>',
@@ -1173,8 +1193,10 @@
     var i;
     var states = computeStepStates(job);
     var steps = qsa('.step', card);
+    var labelsNow = jobStageLabels(job);
     for (i = 0; i < steps.length; i++) {
       var li = steps[i];
+      var lbl = qs('.step-label', li); if (lbl && STAGES[i] && labelsNow[STAGES[i]]) lbl.textContent = labelsNow[STAGES[i]];
       var st = states[i];
       li.classList.toggle('is-done', st === 'done');
       li.classList.toggle('is-active', st === 'active');

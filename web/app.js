@@ -36,7 +36,7 @@
     return null;
   }
   function saveRequestPrefs(req) {
-    try { window.localStorage.setItem(STORE_LAST_REQUEST, JSON.stringify({ exportPng: !!req.exportPng, pianoOnly: !!req.pianoOnly, preview: !!req.preview, alwaysLocal: !!req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced' })); } catch (e) { /* ignore */ }
+    try { window.localStorage.setItem(STORE_LAST_REQUEST, JSON.stringify({ exportPng: !!req.exportPng, pianoOnly: !!req.pianoOnly, preview: !!req.preview, alwaysLocal: !!req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced', vocalStyle: normalizeArrStyle(($('opt-vocal-style') || {}).value), instrumentStyle: normalizeArrStyle(($('opt-instrument-style') || {}).value) })); } catch (e) { /* ignore */ }
   }
   function arrangementParts(mode) {
     var m = String(mode || '');
@@ -46,19 +46,27 @@
     if (m === 'instrumental_auto_chord') return { vocal: false, inst: true, style: 'auto_chord' };
     return { vocal: false, inst: false, style: 'auto_chord' };
   }
+  function normalizeArrStyle(v) { return v === 'continuous_high' ? 'continuous_high' : 'auto_chord'; }
+  function normalizeArrDensity(v) { return (v === 'minimal' || v === 'rich') ? v : 'balanced'; }
   function syncArrangementUI() {
-    var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement'), s = $('opt-arrangement-style'), row = $('card-arrangement-style');
-    var any = !!((v && v.checked) || (i && i.checked));
-    if (row) row.classList.toggle('is-disabled', !any);
-    var densRow = $('card-arrangement-density'); if (densRow) densRow.classList.toggle('is-disabled', !(i && i.checked));
-    if (s) s.disabled = false;
-    if (v) v.setAttribute('aria-checked', v.checked ? 'true' : 'false');
-    if (i) i.setAttribute('aria-checked', i.checked ? 'true' : 'false');
+    var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement');
+    var vg = $('group-vocal-arrangement'), ig = $('group-instrument-arrangement');
+    var vs = $('opt-vocal-style'), is = $('opt-instrument-style'), dens = $('opt-arrangement-density');
+    if (v && i && v.checked && i.checked) i.checked = false;
+    var vocalOn = !!(v && v.checked), instOn = !!(i && i.checked && !vocalOn);
+    if (vg) { vg.classList.toggle('is-on', vocalOn); vg.classList.toggle('is-off', !vocalOn); }
+    if (ig) { ig.classList.toggle('is-on', instOn); ig.classList.toggle('is-off', !instOn); }
+    if (vs) vs.disabled = !vocalOn; if (is) is.disabled = !instOn; if (dens) dens.disabled = !instOn;
+    if (v) v.setAttribute('aria-checked', vocalOn ? 'true' : 'false');
+    if (i) i.setAttribute('aria-checked', instOn ? 'true' : 'false');
   }
   function setArrangementMode(mode) {
     var p = arrangementParts(mode);
-    var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement'), s = $('opt-arrangement-style');
-    if (v) v.checked = !!p.vocal; if (i) i.checked = !!p.inst; if (s) s.value = p.style; syncArrangementUI();
+    var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement');
+    if (v) v.checked = !!p.vocal; if (i) i.checked = !!p.inst;
+    var target = p.vocal ? $('opt-vocal-style') : (p.inst ? $('opt-instrument-style') : null);
+    if (target) target.value = normalizeArrStyle(p.style);
+    syncArrangementUI();
   }
   function applyRequestPrefs() {
     var p = S.jobReqPrefs;
@@ -68,8 +76,14 @@
       var el = $(pair[0]);
       if (el && !el.disabled && typeof p[pair[1]] === 'boolean') el.checked = p[pair[1]];
     });
-    if (typeof p.arrangement === 'string') setArrangementMode(p.arrangement); else syncArrangementUI();
-    var dens = $('opt-arrangement-density'); if (dens && typeof p.arrangementDensity === 'string' && ['minimal','balanced','rich'].indexOf(p.arrangementDensity) >= 0) dens.value = p.arrangementDensity;
+    var vs = $('opt-vocal-style'), is = $('opt-instrument-style');
+    if (typeof p.arrangement === 'string') {
+      var pp = arrangementParts(p.arrangement);
+      if (vs) vs.value = normalizeArrStyle(p.vocalStyle || (pp.vocal ? pp.style : 'auto_chord'));
+      if (is) is.value = normalizeArrStyle(p.instrumentStyle || (pp.inst ? pp.style : 'auto_chord'));
+      setArrangementMode(p.arrangement);
+    } else { if (vs) vs.value = normalizeArrStyle(p.vocalStyle); if (is) is.value = normalizeArrStyle(p.instrumentStyle); syncArrangementUI(); }
+    var dens = $('opt-arrangement-density'); if (dens) dens.value = normalizeArrDensity(p.arrangementDensity);
   }
 
   var S = {
@@ -826,10 +840,10 @@
     var alwaysLocal = !!($('opt-always-local') && $('opt-always-local').checked);
     var vocalArr = !!($('opt-vocal-arrangement') && $('opt-vocal-arrangement').checked);
     var instArr = !!($('opt-instrument-arrangement') && $('opt-instrument-arrangement').checked);
-    var arrStyle = ($('opt-arrangement-style') && $('opt-arrangement-style').value) === 'continuous_high' ? 'continuous_high' : 'auto_chord';
-    var arrangement = vocalArr ? arrStyle : (instArr ? ('instrumental_' + arrStyle) : 'off');
-    var arrangementDensity = ($('opt-arrangement-density') && $('opt-arrangement-density').value) || 'balanced';
-    if (['minimal','balanced','rich'].indexOf(arrangementDensity) < 0) arrangementDensity = 'balanced';
+    var vocalStyle = normalizeArrStyle($('opt-vocal-style') && $('opt-vocal-style').value);
+    var instStyle = normalizeArrStyle($('opt-instrument-style') && $('opt-instrument-style').value);
+    var arrangement = vocalArr ? vocalStyle : (instArr ? ('instrumental_' + instStyle) : 'off');
+    var arrangementDensity = normalizeArrDensity($('opt-arrangement-density') && $('opt-arrangement-density').value);
     var pngMode = ($('png-mode-numbers') && $('png-mode-numbers').checked) ? 'numbers' : 'keys';
     var pngLight = $('opt-png-light').checked;
     var pngMaxRows = normalizeNumberInput($('png-max-rows'), 1, 30, 8, 0);
@@ -892,7 +906,7 @@
       S.lastLogsText = '';
       S.lastJobId = null;
       S.jobPhase = 'idle';
-      S.jobReqPrefs = { exportPng: req.exportPng, pianoOnly: req.pianoOnly, preview: req.preview, alwaysLocal: req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced' };
+      S.jobReqPrefs = { exportPng: req.exportPng, pianoOnly: req.pianoOnly, preview: req.preview, alwaysLocal: req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced', vocalStyle: (($('opt-vocal-style') || {}).value) || 'auto_chord', instrumentStyle: (($('opt-instrument-style') || {}).value) || 'auto_chord' };
       saveRequestPrefs(req);
       applyJob(data.job || null, { freshlySubmitted: true });
       scheduleJobPoll(document.hidden ? 900 : 330);

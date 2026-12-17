@@ -172,34 +172,34 @@
               <span class="option-copy"><span class="option-title">仅保留钢琴轨</span><span class="option-desc">云端转谱时只保留钢琴轨（本地转谱不区分乐器）</span></span>
               <span class="switch" aria-hidden="true"></span>
             </label>
-            <label class="option-card arrangement-priority-card" for="opt-vocal-arrangement" id="card-vocal-arrangement">
-              <input type="checkbox" class="switch-input" id="opt-vocal-arrangement" checked>
-              <span class="option-ico tint-mint" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
-              <span class="option-copy"><span class="option-title">人声优先编曲<span class="option-title-note">（人声歌曲时推荐）</span></span><span class="option-desc">整首在本机分离人声、低音与伴奏，以人声主旋律编排；与纯音乐优先编曲只能二选一</span></span>
-              <span class="switch" aria-hidden="true"></span>
-            </label>
-            <label class="option-card arrangement-priority-card" for="opt-instrument-arrangement" id="card-instrument-arrangement">
-              <input type="checkbox" class="switch-input" id="opt-instrument-arrangement">
-              <span class="option-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
-              <span class="option-copy"><span class="option-title">纯音乐优先编曲</span><span class="option-desc">适合无人声的器乐 / 钢琴 / 电音纯音乐：分离低音与伴奏轨，从器乐主奏提取旋律并编排</span></span>
-              <span class="switch" aria-hidden="true"></span>
-            </label>
-            <div class="option-card option-select-card" id="card-arrangement-style">
-              <span class="option-ico tint-sky" aria-hidden="true"><svg class="icon"><use href="#i-sliders"/></svg></span>
-              <span class="option-copy"><span class="option-title">编曲 · 高音伴奏风格</span><span class="option-desc" id="opt-arrangement-desc">仅当人声优先或纯音乐优先开启时生效；两个都关闭则走原始转谱，不上传云端</span></span>
-              <select id="opt-arrangement-style" class="option-select-control" aria-label="高音伴奏风格">
-                <option value="auto_chord">自动和弦高音（推荐）</option>
-                <option value="continuous_high">连续原声高音</option>
-              </select>
+            <div class="arrangement-group is-on" id="group-vocal-arrangement">
+              <label class="option-card arrangement-priority-card" for="opt-vocal-arrangement" id="card-vocal-arrangement">
+                <input type="checkbox" class="switch-input" id="opt-vocal-arrangement" checked>
+                <span class="option-ico tint-mint" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
+                <span class="option-copy"><span class="option-title">人声优先编曲<span class="option-title-note">（人声歌曲时推荐）</span></span><span class="option-desc">适合有人声演唱的歌曲：本机分离人声、低音与伴奏，以人声主旋律编排；与纯音乐优先只能开一个</span></span>
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+              <div class="arrangement-subsettings" id="vocal-arrangement-settings">
+                <div class="arrangement-subrow"><span class="arrangement-sublabel">高音伴奏风格<small>配合人声主旋律的伴奏处理方式</small></span>
+                  <select id="opt-vocal-style" class="option-select-control" aria-label="人声优先 · 高音伴奏风格"><option value="auto_chord">自动和弦高音（推荐）</option><option value="continuous_high">连续原声高音</option></select>
+                </div>
+              </div>
             </div>
-            <div class="option-card option-select-card" id="card-arrangement-density">
-              <span class="option-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-sliders"/></svg></span>
-              <span class="option-copy"><span class="option-title">纯音乐 · 伴奏精简</span><span class="option-desc" id="opt-arrangement-density-desc">仅纯音乐优先编曲生效：伴奏太多太吵时选极简/适中，按主旋律+低音根音减薄；原样丰富保留全部多声部</span></span>
-              <select id="opt-arrangement-density" class="option-select-control" aria-label="纯音乐伴奏精简程度">
-                <option value="minimal">极简 · 主旋律+根音</option>
-                <option value="balanced" selected>适中（推荐）</option>
-                <option value="rich">原样丰富</option>
-              </select>
+            <div class="arrangement-group is-off" id="group-instrument-arrangement">
+              <label class="option-card arrangement-priority-card" for="opt-instrument-arrangement" id="card-instrument-arrangement">
+                <input type="checkbox" class="switch-input" id="opt-instrument-arrangement">
+                <span class="option-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+                <span class="option-copy"><span class="option-title">纯音乐优先编曲</span><span class="option-desc">适合无人声的器乐 / 钢琴 / 电音纯音乐：多声部提取主奏与左手低音伴奏；与上述人声优先只能开一个</span></span>
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+              <div class="arrangement-subsettings" id="instrument-arrangement-settings">
+                <div class="arrangement-subrow"><span class="arrangement-sublabel">高音伴奏风格<small>纯器乐的高音层生成方式</small></span>
+                  <select id="opt-instrument-style" class="option-select-control" aria-label="纯音乐优先 · 高音伴奏风格"><option value="auto_chord">自动和弦高音（推荐）</option><option value="continuous_high">连续原声高音</option></select>
+                </div>
+                <div class="arrangement-subrow"><span class="arrangement-sublabel">伴奏精简<small>伴奏太多太吵时减薄：保留主旋律与低音根音；原样丰富保留全部多声部</small></span>
+                  <select id="opt-arrangement-density" class="option-select-control" aria-label="纯音乐优先 · 伴奏精简"><option value="minimal">极简 · 主旋律+根音</option><option value="balanced" selected>适中（推荐）</option><option value="rich">原样丰富</option></select>
+                </div>
+              </div>
             </div>
             <label class="option-card" for="opt-preview" id="card-preview">
               <input type="checkbox" class="switch-input" id="opt-preview">

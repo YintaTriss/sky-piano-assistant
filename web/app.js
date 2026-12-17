@@ -1976,6 +1976,7 @@
   function syncPlayerCard() {
     var song = getSelectedSong();
     var emptyEl = $('player-empty'), detailEl = $('player-detail');
+    var pc = $('player-card'); if (pc) pc.classList.toggle('has-detail', !!song);
     if (song) {
       if (emptyEl) emptyEl.hidden = true;
       if (detailEl) detailEl.hidden = false;

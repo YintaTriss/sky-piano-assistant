@@ -1177,3 +1177,11 @@ code { font-family: var(--font-mono); }
 .pd-footer .progress-wrap .progress-times { margin-top: 5px; }
 .audition-seek-row.top-audition-seek { margin: 9px 0 2px; padding: 6px 10px; border-radius: 12px; background: rgba(79, 140, 255, .045); border: 1px solid rgba(79, 140, 255, .10); }
 .seek-caption { flex: none; font-size: 10px; font-weight: 800; color: #4f63a3; white-space: nowrap; }
+
+/* 演奏进度：滑块热区只覆盖进度条本体，蓝点与填充条严格对齐 */
+.play-progress-hit { position: relative; }
+.play-seek { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 100%; height: 23px; margin: 0; padding: 0; }
+.play-seek::-webkit-slider-runnable-track { height: 23px; background: transparent; }
+.play-seek::-webkit-slider-thumb { box-sizing: border-box; width: 15px; height: 15px; margin-top: 4px; }
+/* 选中曲目后，右卡片按内容高度收紧，避免全屏/高分屏下试听按钮上方出现大片空白；空间不足时仍内部滚动 */
+.player-card.has-detail { align-self: start; max-height: 100%; }

@@ -130,6 +130,9 @@ def _midi_for(stem_wav: str, mid_path: str, *, kind: str, on_log=None) -> Any:
     import pretty_midi
     if kind == "vocals":
         res = LT.transcribe_local(stem_wav, melodia_trick=False, on_log=on_log)
+    elif kind == "vocals_sensitive":
+        # 女高音/假声/弱唱敏感补充：更低起音与帧阈值、更短音符；只用于补充标准人声漏掉的音
+        res = LT.transcribe_local(stem_wav, onset_threshold=0.22, frame_threshold=0.15, minimum_note_length_ms=55.0, melodia_trick=False, on_log=on_log)
     else:
         res = LT.transcribe_local(stem_wav, onset_threshold=0.35, frame_threshold=0.25, minimum_note_length_ms=70.0, melodia_trick=False, on_log=on_log)
     with open(mid_path, "wb") as f:
@@ -161,13 +164,46 @@ def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None, *, max
     return out, len(notes)
 
 
+def _merge_vocal_extra(primary: list[tuple[int, int]], extra: list[tuple[int, int]], near_ms: int = 150, merge_same_ms: int = 300) -> tuple[list[tuple[int, int]], int]:
+    """把敏感阈值补充提取到的高音/弱唱音符保守并入标准人声旋律。
+    只在标准结果没有相近起音的时间窗口内补音，避免把敏感阈值的噪声叠到已有主旋律上；
+    同一琴键仍需满足约300ms冷却。返回(合并后列表, 实际补充数量)。"""
+    base = sorted(primary, key=lambda x: (int(x[0]), int(x[1])))
+    if not extra:
+        return base, 0
+    base_times = [int(t) for t, _k in base]
+    last: dict[int, int] = {}
+    for t, k in base:
+        last[int(k)] = max(last.get(int(k), -10**9), int(t))
+    added: list[tuple[int, int]] = []
+    for t, k in sorted(extra, key=lambda x: (int(x[0]), int(x[1]))):
+        t = int(t); k = int(k)
+        if not base_times:
+            near = False
+        else:
+            import bisect
+            i = bisect.bisect_left(base_times, t)
+            near = (i < len(base_times) and base_times[i] - t <= near_ms) or (i > 0 and t - base_times[i - 1] <= near_ms)
+        if near:
+            continue
+        # 与已接受补充音也避免挤在一起
+        if any(abs(t - at) <= 90 for at, _ak in added):
+            continue
+        if k in last and t - last[k] < merge_same_ms:
+            continue
+        added.append((t, k)); last[k] = max(last.get(k, -10**9), t)
+    merged = sorted(base + added, key=lambda x: (int(x[0]), int(x[1])))
+    return merged, len(added)
+
+
 def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes: Any, mode: str, title: str, author: str, transcribed: str) -> tuple[list[tuple[int, int]], dict[str, Any]]:
     vocal: list[tuple[int, int, str]] = [(t, k, "vocal") for t, k in vocal_raw]
-    pc2low = {0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6}
+    # 修复旧映射：原实现只接收28–40且白键根音会被错误丢弃；现在覆盖28–52并把所有半音级吸附到最近的低音白键。
+    pc2low = {0: 0, 1: 0, 2: 1, 3: 1, 4: 2, 5: 3, 6: 3, 7: 4, 8: 4, 9: 5, 10: 5, 11: 6}
     bass_rows: list[tuple[int, int, str]] = []
     for n in sorted(bass_notes, key=lambda x: x.start):
-        if 28 <= int(n.pitch) <= 40:
-            k = pc2low.get((int(n.pitch) + 11) % 12)
+        if 28 <= int(n.pitch) <= 52:
+            k = pc2low.get(int(n.pitch) % 12)
             if k is not None:
                 bass_rows.append((_q(n.start), k, "bass"))
     def guard(rows: list[tuple[int, int, str]], priority: dict[str, int]) -> tuple[list[tuple[int, int, str]], dict[str, int]]:
@@ -316,6 +352,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         if on_stage: on_stage(("正在多声部识别钢琴/器乐旋律与低音伴奏（保留左手和声）…" if inst_path else ("正在提取" + lead_label + "旋律（纯人声轨）…")))
         other_notes: list[Any] = []
         other_midi = None
+        vocal_extra_added = 0
         if inst_path:
             mid_lead = str(work / "other_lead.mid")
             other_midi = _midi_for(stems["other"], mid_lead, kind="other", on_log=on_log)
@@ -325,6 +362,15 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
             mid_v = str(work / "vocals.mid")
             _midi_for(stems["vocals"], mid_v, kind="vocals", on_log=on_log)
             vocal_raw, vocal_sheet_count = _vocal_notes(mid_v, work, "vocals", on_log=on_log)
+            vocal_extra_added = 0
+            try:
+                mid_sens = str(work / "vocals_sensitive.mid")
+                _midi_for(stems["vocals"], mid_sens, kind="vocals_sensitive", on_log=on_log)
+                sens_raw, _sens_count = _vocal_notes(mid_sens, work, "vocals_sensitive", on_log=on_log)
+                vocal_raw, vocal_extra_added = _merge_vocal_extra(vocal_raw, sens_raw)
+                if on_log: on_log("[arrange] 高音/弱唱敏感补充：标准人声 %d 音，额外补入 %d 音" % (vocal_sheet_count, vocal_extra_added))
+            except Exception as exc:
+                if on_log: on_log("[arrange] 敏感人声补充跳过：%s" % exc)
         if on_progress: on_progress(70, 100, "正在提取贝斯低音…")
         if on_stage: on_stage("正在提取贝斯低音（独立低音轨）…")
         m_b = _midi_for(stems["bass"], str(work / "bass.mid"), kind="bass", on_log=on_log)
@@ -345,6 +391,8 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         final, built = _build_sheet(vocal_raw, bass_notes, other_notes, effective_mode, title, author, transcribed)
         built["stats"]["mode"] = mode
         built["stats"]["lead"] = lead_label
+        built["stats"]["vocalSensitiveAdded"] = int(vocal_extra_added)
+        built["stats"]["bassRange"] = "28-52"; built["stats"]["bassChromaticSnap"] = True
         if inst_path:
             before_n = len(final)
             final = _thin_instrumental_notes(final, density_mode)
@@ -379,7 +427,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                         "原始音符 %d → 输出音符 %d" % (int(stats.get("src_notes", 0)), len(notes)),
                         "分层：" + ", ".join("%s=%s" % (k, v) for k, v in stats.get("layers", {}).items()),
                         ("器乐音符保留（含主奏与低音伴奏） %d/%d（%.1f%%）" if inst_path else (lead_label + "旋律保留 %d/%d（%.1f%%）")) % (stats.get("melody_kept", 0), stats.get("melody_total", 0), stats.get("melody_rate", 0)),
-                        "引擎：本机 Demucs 分轨 + Basic Pitch ONNX + " + ("纯音乐优先编排" if inst_path else "人声优先编排") + "（未上传云端）", "总耗时 %.1f 秒" % elapsed] + (["自动检测：人声轨能量极低（未检测到有效人声），已自动改用纯音乐多声部编曲。"] if auto_fallback else [])
+                        ("人声提取：标准阈值 + 高音/弱唱敏感补充（额外补入 %d 音）；低音轨 28–52 半音吸附\n" % int(stats.get("vocalSensitiveAdded", 0)) if not inst_path else "") + "引擎：本机 Demucs 分轨 + Basic Pitch ONNX + " + ("纯音乐优先编排" if inst_path else "人声优先编排") + "（未上传云端）", "总耗时 %.1f 秒" % elapsed] + (["自动检测：人声轨能量极低（未检测到有效人声），已自动改用纯音乐多声部编曲。"] if auto_fallback else [])
         return {"out": str(out_path), "info": info, "notes": notes, "elapsed_s": elapsed, "report": "\n".join(report_lines), "preview": "",
                 "png": [], "png_skipped": True, "arrangement": stats, "verify": {"encoding": "UTF-16LE(BOM)", "noteCount": len(notes), "polyphony": max(collections.Counter(t for t, k in final).values()) if final else 0, "durationMs": last_ms}, "steps": []}
     finally:

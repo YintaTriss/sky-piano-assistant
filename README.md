@@ -127,6 +127,11 @@ docs/                构建、验证、设计文档与截图
 - **[MuScriptor](https://muscriptor.kyutai.org/)** — Kyutai / Mirelo：公共音乐转 MIDI 服务；本项目仅为调用方，与官方无关联、未获背书。
 - **PyTorch、ONNX Runtime、NumPy、SciPy、pretty_midi、mido、yt-dlp、imageio-ffmpeg、Pillow、pywebview、keyboard、pyautogui、psutil、pywin32、PyInstaller** 等所有开源依赖的维护者与贡献者。
 - **[SkyMusicPlay-for-Windows](https://github.com/windhide/SkyMusicPlay-for-Windows)**（windhide）与 **[SkyMusicPlay Lite](https://github.com/Whitewind0987/sky-music-play-lite)**（Whitewind0987）：在按键消息兼容性、后台演奏与同键重触发问题上提供了宝贵的公开设计参考。
+- **[Sky Auto Player](https://github.com/pumni/Sky-Auto-Player)** — pumni（GPL-3.0）：公开的演奏引擎设计（高精度计时、和弦批量输入、按住时长、试播/诊断与失焦保护等）给我们提供了研究与借鉴思路。
+- **[LightMeetsPiano](https://github.com/StillMisty/LightMeetsPiano)** — StillMisty（Apache-2.0）：失焦自动暂停/松键的焦点保护、透明悬浮窗、倍速与全局热键设计给我们提供了思路参考。
+- **[SkyAutoPianoCpp](https://github.com/NullVoid780/SkyAutoPianoCpp)** — HerokeyVN、NullVoid780（MIT）：长按模式、Lite/Strict 两档计时、多格式琴谱与歌单/速度控制给了我们功能规划上的启发。
+- **[SMAP](https://github.com/LangHingA/Sky-MusaAutoPlay-SMAP-)** — LangHingA（GPL-3.0）、**[Youcomposer/SkyAutoMusic](https://github.com/Youcomposer/SkyAutoMusic)**（MPL-2.0）、**[Sky Music Nightly](https://github.com/Specy/genshin-music)**（AGPL-3.0）、**[skystudio-decrypt](https://github.com/bilibiliales/skystudio-decrypt)**（MIT）、**[Sky1984 Sheets Collection](https://github.com/Ai-Vonie/Sky1984-Sheets-Collection)** 与 **[vv314/sky-piano](https://github.com/vv314/sky-piano)**：作为开源光遇制谱/播放/曲库生态的公开研究参考与致谢，未复制其代码或素材。
+- 说明：以上外部项目仅作公开资料、架构与产品思路研究；GPL/AGPL/MPL/无许可/自定义许可项目均未被复制代码、未引入为依赖，也不改变其各自许可。
 - 感谢在真实《光·遇》环境中反复试听、测试并反馈问题的朋友们，尤其是帮助定位**转谱质量**与**游戏同键约 300ms 冷却**问题的用户——你们的耳朵比指标更可靠。
 
 ### 免责声明

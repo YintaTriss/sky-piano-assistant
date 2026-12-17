@@ -40,6 +40,17 @@ Sky弹琴助手 **原创代码与文档** 采用 **MIT OR Apache-2.0** 双许可
 ## 研究与设计致谢（非代码依赖）
 
 - **SkyMusicPlay-for-Windows**（windhide，205★）与 **SkyMusicPlay Lite**（Whitewind0987，27★）在按键消息、兼容性与后台演奏实现方面提供了公开参考，启发了我们对 Win32 后台输入与同键重触发问题的研究。
+- **Sky Auto Player**（[pumni/Sky-Auto-Player](https://github.com/pumni/Sky-Auto-Player)，GPL-3.0）：公开资料研究；高精度计时、和弦批量输入、按住时长、试播诊断与失焦保护等演奏引擎设计方向给我们提供了参考。
+- **LightMeetsPiano**（[StillMisty/LightMeetsPiano](https://github.com/StillMisty/LightMeetsPiano)，Apache-2.0）：公开资料研究；失焦自动暂停并松开按键的焦点保护、透明悬浮窗进度/倍速控制、全局热键与托盘交互等产品设计方向给我们提供了参考。
+- **SkyAutoPianoCpp / Sky Auto Piano 2**（[NullVoid780/SkyAutoPianoCpp](https://github.com/NullVoid780/SkyAutoPianoCpp)，MIT；原作者 HerokeyVN、NullVoid780）：公开资料研究；长按模式（适配小提琴/极光人声等持续音乐器）、Lite/Strict 两档计时、多格式输入（JSON/TXT/SkySheet/ABC/MIDI）、歌单与速度控制等产品方向给我们提供了参考。
+- **SMAP（Sky-MusaAutoPlay）**（[LangHingA/Sky-MusaAutoPlay-SMAP-](https://github.com/LangHingA/Sky-MusaAutoPlay-SMAP-)，GPL-3.0）：公开资料研究；多轨工程、曲库/收藏管理与游戏内练习等产品设计方向给我们提供了参考。
+- **Youcomposer/SkyAutoMusic**（[Youcomposer/SkyAutoMusic](https://github.com/Youcomposer/SkyAutoMusic)，MPL-2.0）：公开资料研究；轻量文本谱播放脚本的设计思路给我们提供了参考。
+- **Sky Music Nightly / genshin-music**（[Specy/genshin-music](https://github.com/Specy/genshin-music)，AGPL-3.0）：社区制谱、编辑与练习工具的公开生态参考；未复制其代码或素材。
+- **skystudio-decrypt**（[bilibiliales/skystudio-decrypt](https://github.com/bilibiliales/skystudio-decrypt)，MIT）：Sky Studio 加密谱兼容/预览工具方向的公开参考；未复制其代码或素材。
+- **Sky1984 Sheets Collection**（[Ai-Vonie/Sky1984-Sheets-Collection](https://github.com/Ai-Vonie/Sky1984-Sheets-Collection)，自定义曲库集合，GitHub 标注 NOASSERTION）：大型社区曲库的组织方式参考；未复制其曲谱或素材。
+- **vv314/sky-piano**（[vv314/sky-piano](https://github.com/vv314/sky-piano)，仓库未声明 LICENSE）：网页练谱/播放方向的早期公开探索；仅作生态致谢，未使用其代码或素材。
+> 上述 GPL/AGPL/MPL/无许可或自定义许可项目仅用于公开资料、架构与产品思路研究；本项目未复制其源代码、未将其作为代码依赖，亦未改变其各自许可。具体可独立实现的设计建议见项目内部研究记录。
+
 - 感谢 MuScriptor、Basic Pitch、Demucs、muscriptor2sky、SkyAutoMusic 等开源项目与社区作者。
 - 特别感谢所有在真实《光·遇》环境中提供测试反馈、帮助我们定位同键冷却与转谱质量问题的朋友们。
 

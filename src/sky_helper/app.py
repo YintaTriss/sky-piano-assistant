@@ -467,9 +467,31 @@ def main(argv: list[str] | None = None) -> None:
         except Exception:
             pass
     httpd = None
+    overlay = None
+    def _overlay_hook(enabled: bool) -> None:
+        nonlocal overlay
+        try:
+            if enabled and overlay is None and not args.server_only:
+                from .overlay import OverlayBar
+                bar = OverlayBar(url)
+                if bar.start():
+                    overlay = bar
+                else:
+                    try: ctrl._set_notice("透明悬浮控制条创建失败：%s" % (getattr(bar, "last_error", "") or "当前系统不支持叠加窗口"), "warn")
+                    except Exception: pass
+            elif not enabled and overlay is not None:
+                try: overlay.stop()
+                except Exception: pass
+                overlay = None
+        except Exception as exc:
+            _log("overlay hook error: %s" % exc)
+            try: overlay = None
+            except Exception: pass
     try:
         httpd, url = _start_server(ctrl, args.port)
         _log("started: url=%s server_only=%s browser=%s" % (url, args.server_only, args.browser))
+        try: ctrl.set_overlay_hook(_overlay_hook)
+        except Exception as exc: _log("overlay init failed: %s" % exc)
         if args.server_only:
             raise SystemExit(_run_server_only(ctrl, httpd, url))
         if args.browser:
@@ -483,6 +505,11 @@ def main(argv: list[str] | None = None) -> None:
         _log("fatal: %s\n%s" % (exc, traceback.format_exc()))
         raise SystemExit(1)
     finally:
+        try:
+            if overlay is not None:
+                overlay.stop(); overlay = None
+        except Exception:
+            pass
         try:
             ctrl.shutdown()
         except Exception:

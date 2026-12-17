@@ -42,6 +42,11 @@
 - 对 Sky Auto Player、LightMeetsPiano、SkyAutoPianoCpp、SMAP、Youcomposer/SkyAutoMusic、genshin-music、skystudio-decrypt、Sky1984、vv314/sky-piano 等公开项目做了资料/架构研究，并在 README、THIRD_PARTY_NOTICES.md 与应用内关于页补充许可、致谢及“仅设计思路参考、未复制代码或素材”的说明。
 - 完成第 1 轮在线链接可靠性测试（6 首不同风格/链接形态均生成有效琴谱；记录纯器乐密度偏高、部分人声曲偏稀等待调项）。
 
+### 高级演奏选项（增量交付）
+- 新增可持久化的演奏设置：长按模式（默认关，面向小提琴/极光人声等持续音乐器，连奏延音至下一组起音，上限3秒/尾音0.9秒）、高精度计时（默认关，Windows scoped timeBeginPeriod(1)+末尾短自旋）、失焦自动暂停并松键（默认关，仅前台模式；后台默认继续演奏不变）、演奏倍速 0.5×–1.5×（默认1×，独立于试听；同键保护按真实时间换算）、透明悬浮控制条（默认关，Windows 原生无焦点小窗）。
+- 演奏状态新增发送端时序诊断（平均/P95/最大延迟、超时计数），仅表示发送端计划与实际调用差异。
+- `/api/player/mode` 新增 longHold / preciseTiming / focusLossPause / playbackSpeed / overlayEnabled 参数并持久化；演奏中锁定影响时间线的参数。
+
 ### 已知限制
 - 人声优先编曲为 CPU 推理，约 3 分钟歌曲的人声分离约需 1 分钟（视 CPU 而定），长音频耗时线性增加。
 - 自动和弦高音是按低音根音规则生成的伴奏编排，不等同于原曲完整编曲；连续高音版依赖伴奏轨提取可信度。

@@ -63,6 +63,12 @@ class AppController:
         self._background_play: bool = True
         self._same_key_guard: str = "off"
         self._play_mode: str = "once"
+        self._long_hold: bool = False
+        self._precise_timing: bool = False
+        self._focus_loss_pause: bool = False
+        self._playback_speed: float = 1.0
+        self._overlay_enabled: bool = False
+        self._overlay_hook: Any = None
         try:
             _cfg = paths.load_config()
             self._background_play = bool(_cfg.get("backgroundPlay", True))
@@ -70,10 +76,24 @@ class AppController:
             self._same_key_guard = _guard if _guard in ("drop", "octave", "off") else "off"
             _pmode = str(_cfg.get("playMode", "once") or "once").strip().lower()
             self._play_mode = _pmode if _pmode in PLAY_MODES else "once"
+            self._long_hold = bool(_cfg.get("longHold", False))
+            self._precise_timing = bool(_cfg.get("preciseTiming", False))
+            self._focus_loss_pause = bool(_cfg.get("focusLossPause", False))
+            try:
+                _speed = float(_cfg.get("playbackSpeed", 1.0))
+                self._playback_speed = _speed if (_speed == _speed and 0.5 <= _speed <= 1.5) else 1.0
+            except Exception:
+                self._playback_speed = 1.0
+            self._overlay_enabled = bool(_cfg.get("overlayEnabled", False))
         except Exception:
             self._background_play = True
             self._same_key_guard = "off"
             self._play_mode = "once"
+            self._long_hold = False
+            self._precise_timing = False
+            self._focus_loss_pause = False
+            self._playback_speed = 1.0
+            self._overlay_enabled = False
         self.library = library or Library(str(paths.builtin_library_dir()), str(paths.user_library_dir()), str(paths.favorites_path()))
         self.player = player or PlayerEngine()
         self._foreground_backend = self.player.key_backend
@@ -120,6 +140,11 @@ class AppController:
             "sameKeyGuard": str(self._same_key_guard),
             "sameKeyGuardMs": 300,
             "playMode": str(self._play_mode),
+            "longHold": bool(self._long_hold),
+            "preciseTiming": bool(self._precise_timing),
+            "focusLossPause": bool(self._focus_loss_pause),
+            "playbackSpeed": float(self._playback_speed),
+            "overlayEnabled": bool(self._overlay_enabled),
         }
 
     def _sky_info(self) -> dict[str, Any]:
@@ -262,6 +287,38 @@ class AppController:
 
         threading.Thread(target=_loop, name="sky-focus-guard", daemon=True).start()
 
+    def _start_focus_monitor(self, hwnd: int) -> None:
+        """可选失焦保护（前台模式）：检测到光遇不再前台时自动暂停并松开按键；不自动抢焦点、不自动恢复。"""
+        if not hwnd:
+            return
+        self._stop_focus_guard()
+        stop = threading.Event()
+        with self._guard_lock:
+            self._guard_stop = stop
+
+        def _loop() -> None:
+            while not stop.wait(0.08):
+                try:
+                    state = self.player.status().get("state")
+                except Exception:
+                    break
+                if state in ("idle", "finished", "stopped", "error"):
+                    break
+                if state != "playing":
+                    continue
+                try:
+                    fg = winutil.get_foreground_window()
+                except Exception:
+                    continue
+                if fg != int(hwnd):
+                    try:
+                        if self.player.pause():
+                            self._set_notice("检测到光遇窗口失去焦点，已自动暂停并松开按键。切回游戏后按 F5 或 F6 继续。", "warn")
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_loop, name="sky-focus-monitor", daemon=True).start()
+
     def _ensure_focus_guard(self) -> None:
         if getattr(self, "_background_play", False):
             return
@@ -276,69 +333,124 @@ class AppController:
         except Exception:
             hwnd = None
         if hwnd:
-            self._start_focus_guard(int(hwnd))
+            if self._focus_loss_pause:
+                self._start_focus_monitor(int(hwnd))
+            else:
+                self._start_focus_guard(int(hwnd))
 
     # ------------------------------------------------------------------ 演奏
+    def _playback_settings(self) -> dict[str, Any]:
+        return {"longHold": bool(self._long_hold), "preciseTiming": bool(self._precise_timing), "focusLossPause": bool(self._focus_loss_pause), "playbackSpeed": float(self._playback_speed), "overlayEnabled": bool(self._overlay_enabled)}
+
+    def _status_payload(self) -> dict[str, Any]:
+        st = self.player.status()
+        fn = getattr(self.player, "diagnostics", None)
+        if callable(fn):
+            try:
+                st = dict(st); st["diagnostics"] = fn()
+            except Exception:
+                pass
+        return st
+
+    def set_overlay_hook(self, hook: Any) -> None:
+        self._overlay_hook = hook
+        try:
+            if callable(hook): hook(bool(self._overlay_enabled))
+        except Exception:
+            pass
+
     def player_state(self) -> dict[str, Any]:
         try:
             status = self.player.status()
         except Exception as exc:
             status = {"state": "error", "songId": None, "title": "", "positionMs": 0, "durationMs": 0, "eventIndex": 0, "eventCount": 0, "countdownMs": 0, "message": "状态读取失败", "error": str(exc)}
-        return {"ok": True, "player": status, "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id, "playMode": str(self._play_mode), "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300}
+        try:
+            _diag = self.player.diagnostics() if callable(getattr(self.player, "diagnostics", None)) else None
+        except Exception:
+            _diag = None
+        if _diag is not None:
+            status = dict(status); status["diagnostics"] = _diag
+        out = {"ok": True, "player": status, "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id, "playMode": str(self._play_mode), "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300}
+        out.update(self._playback_settings())
+        return out
 
     def _player_mode_payload(self) -> dict[str, Any]:
-        return {"ok": True, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300, "playMode": str(self._play_mode), "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+        out = {"ok": True, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300, "playMode": str(self._play_mode), "player": self._status_payload(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+        out.update(self._playback_settings())
+        return out
 
     def set_player_mode(self, body: Any = None) -> dict[str, Any]:
-        """切换演奏选项：background=后台 PostMessage；sameKeyGuard=同键快连保护（drop/octave/off）。"""
+        """切换并持久化演奏选项：后台/同键保护/播放模式/长按/高精度/失焦保护/倍速/悬浮条。"""
         body = body if isinstance(body, dict) else {}
-        has_bg = "background" in body
-        has_guard = "sameKeyGuard" in body
-        has_order = "playMode" in body
-        if not has_bg and not has_guard and not has_order:
-            return _err("BAD_REQUEST", "缺少 background、sameKeyGuard 或 playMode 参数")
+        has_bg = "background" in body; has_guard = "sameKeyGuard" in body; has_order = "playMode" in body
+        bool_keys = ("longHold", "preciseTiming", "focusLossPause", "overlayEnabled")
+        has_speed = "playbackSpeed" in body
+        has_new_bool = any(k in body for k in bool_keys)
+        if not (has_bg or has_guard or has_order or has_speed or has_new_bool):
+            return _err("BAD_REQUEST", "缺少演奏设置参数")
+        try:
+            active_state = str(self.player.status().get("state") or "")
+        except Exception:
+            active_state = ""
+        if active_state in ("counting", "playing", "paused") and (has_speed or any(k in body for k in ("longHold", "preciseTiming", "focusLossPause"))):
+            return _err("PLAYER_BUSY", "正在演奏中，请先停止后再调整长按模式、高精度计时、失焦保护或演奏倍速")
+        updates: dict[str, Any] = {}
         if has_order:
             order = str(body.get("playMode") or "").strip().lower()
             if order not in PLAY_MODES:
                 return _err("BAD_REQUEST", "playMode 只能是 once、sequence、shuffle 或 repeat_one")
-            with self._lock:
-                self._play_mode = order
-            try:
-                cfg = paths.load_config()
-                cfg["playMode"] = order
-                paths.save_config(cfg)
-            except Exception:
-                pass
+            updates["playMode"] = order
         if has_guard:
             mode = str(body.get("sameKeyGuard") or "").strip().lower()
             if mode not in ("drop", "octave", "off"):
                 return _err("BAD_REQUEST", "sameKeyGuard 只能是 drop、octave 或 off")
-            with self._lock:
-                self._same_key_guard = mode
+            updates["sameKeyGuard"] = mode
+        if has_speed:
+            raw_speed = body.get("playbackSpeed")
+            if isinstance(raw_speed, bool) or not isinstance(raw_speed, (int, float)):
+                return _err("BAD_REQUEST", "playbackSpeed 应为 0.5–1.5 的数字")
+            speed = float(raw_speed)
+            if not (speed == speed and 0.5 <= speed <= 1.5):
+                return _err("BAD_REQUEST", "playbackSpeed 应在 0.5–1.5 之间")
+            updates["playModeSpeed"] = round(speed, 3)
+        for k in bool_keys:
+            if k in body:
+                updates[k] = bool(body.get(k))
+        overlay_before = bool(self._overlay_enabled)
+        with self._lock:
+            if "playMode" in updates: self._play_mode = updates["playMode"]
+            if "sameKeyGuard" in updates: self._same_key_guard = updates["sameKeyGuard"]
+            if "playModeSpeed" in updates: self._playback_speed = float(updates["playModeSpeed"])
+            if "longHold" in updates: self._long_hold = bool(updates["longHold"])
+            if "preciseTiming" in updates: self._precise_timing = bool(updates["preciseTiming"])
+            if "focusLossPause" in updates: self._focus_loss_pause = bool(updates["focusLossPause"])
+            if "overlayEnabled" in updates: self._overlay_enabled = bool(updates["overlayEnabled"])
+            if has_bg:
+                self._background_play = bool(body.get("background"))
+        if has_bg and bool(self._background_play):
             try:
-                cfg = paths.load_config()
-                cfg["sameKeyGuard"] = mode
-                paths.save_config(cfg)
+                hwnd = winutil.find_sky_window()
             except Exception:
-                pass
-        if has_bg:
-            enabled = bool(body.get("background"))
-            with self._lock:
-                self._background_play = enabled
-            if enabled:
-                try:
-                    hwnd = winutil.find_sky_window()
-                except Exception:
-                    hwnd = None
-                if hwnd:
-                    try:
-                        winutil.clear_topmost(int(hwnd))
-                    except Exception:
-                        pass
+                hwnd = None
+            if hwnd:
+                try: winutil.clear_topmost(int(hwnd))
+                except Exception: pass
+        try:
+            cfg = paths.load_config()
+            if has_bg: cfg["backgroundPlay"] = bool(self._background_play)
+            if "sameKeyGuard" in updates: cfg["sameKeyGuard"] = self._same_key_guard
+            if "playMode" in updates: cfg["playMode"] = self._play_mode
+            if "playModeSpeed" in updates: cfg["playbackSpeed"] = float(self._playback_speed)
+            if "longHold" in updates: cfg["longHold"] = bool(self._long_hold)
+            if "preciseTiming" in updates: cfg["preciseTiming"] = bool(self._precise_timing)
+            if "focusLossPause" in updates: cfg["focusLossPause"] = bool(self._focus_loss_pause)
+            if "overlayEnabled" in updates: cfg["overlayEnabled"] = bool(self._overlay_enabled)
+            paths.save_config(cfg)
+        except Exception:
+            pass
+        if "overlayEnabled" in updates and bool(self._overlay_enabled) != overlay_before:
             try:
-                cfg = paths.load_config()
-                cfg["backgroundPlay"] = bool(enabled)
-                paths.save_config(cfg)
+                if callable(self._overlay_hook): self._overlay_hook(bool(self._overlay_enabled))
             except Exception:
                 pass
         return self._player_mode_payload()
@@ -449,6 +561,12 @@ class AppController:
             try:
                 self.player.same_key_mode = str(self._same_key_guard)
                 self.player.same_key_guard_ms = 300.0
+                try:
+                    self.player.long_hold = bool(self._long_hold)
+                    self.player.precise_timing = bool(self._precise_timing)
+                    self.player.speed = float(self._playback_speed)
+                except Exception:
+                    pass
                 self.player.play(song, start_ms=body.get("startMs", 0.0))
             except PlayerError as exc:
                 text = str(exc)
@@ -458,11 +576,14 @@ class AppController:
                 return _err("PLAYER_ERROR", "无法开始演奏：%s" % exc)
             self.selected_id = target
             if not background:
-                self._start_focus_guard(int(hwnd))
+                if self._focus_loss_pause:
+                    self._start_focus_monitor(int(hwnd))
+                else:
+                    self._start_focus_guard(int(hwnd))
             with self._lock:
                 if self._notice and self._notice.get("level") in ("warn", "error"):
                     self._notice = None
-            return {"ok": True, "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+            return {"ok": True, "player": self._status_payload(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
 
     def seek(self, body: Any = None) -> dict[str, Any]:
         """拖动游戏演奏进度：支持 playing/paused/counting；不存在活动演奏时返回错误。"""

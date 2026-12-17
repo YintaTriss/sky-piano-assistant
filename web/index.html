@@ -504,6 +504,34 @@
                   <option value="repeat_one">单曲循环</option>
                 </select>
               </div>
+              <div class="play-mode-row play-speed-row" id="play-speed-row">
+                <div class="play-mode-copy"><span class="play-mode-title">演奏倍速</span><span class="play-mode-desc" id="play-speed-desc">1× 原速（默认）。只改变自动演奏速度，不改谱面文件，也不影响“试听原谱”；先停止演奏再调整</span></div>
+                <select class="play-guard-select play-speed-select" id="opt-play-speed" aria-label="演奏倍速" title="只影响发送给游戏的演奏速度，试听原谱不受影响">
+                  <option value="0.5">0.5×（慢练）</option><option value="0.75">0.75×</option><option value="1" selected>1× 原速（默认）</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+                </select>
+              </div>
+              <details class="play-advanced" id="play-advanced">
+                <summary><span>高级演奏选项</span><span class="play-advanced-summary" id="play-advanced-summary">长按关 · 标准计时 · 失焦保护关 · 悬浮条关</span></summary>
+                <div class="play-advanced-body">
+                  <div class="play-mode-row play-advanced-row" id="play-long-hold-row">
+                    <label class="mini-switch" for="opt-long-hold" title="长按模式：给小提琴、极光人声等持续音乐器"><input type="checkbox" class="switch-input" id="opt-long-hold" aria-label="长按模式"><span class="switch switch-sm" aria-hidden="true"></span></label>
+                    <div class="play-mode-copy"><span class="play-mode-title">长按模式 <em class="play-opt-note">给小提琴、极光人声等持续音乐器</em></span><span class="play-mode-desc" id="long-hold-desc">关闭（默认）：逐音短按，适合钢琴等；开启后每个音按住到下一组起音（中途最长延音3秒，末音尾音约0.9秒），适合小提琴/人声等需要保持的音色；不要给钢琴/电吉他盲目开启</span></div>
+                  </div>
+                  <div class="play-mode-row play-advanced-row" id="play-precise-row">
+                    <label class="mini-switch" for="opt-precise-timing" title="高精度计时（实验性）"><input type="checkbox" class="switch-input" id="opt-precise-timing" aria-label="高精度计时"><span class="switch switch-sm" aria-hidden="true"></span></label>
+                    <div class="play-mode-copy"><span class="play-mode-title">高精度计时 <em class="play-opt-note">实验性 · 稍耗 CPU/电量</em></span><span class="play-mode-desc" id="precise-timing-desc">默认关闭使用系统等待；开启后在 Windows 临时请求 1ms 定时精度，并在最后 3ms 短自旋校准。效果取决于电脑负载、游戏帧率和输入法，不保证游戏内零漏音</span></div>
+                  </div>
+                  <div class="play-mode-row play-advanced-row" id="play-focus-loss-row">
+                    <label class="mini-switch" for="opt-focus-loss" title="失焦自动暂停并松键"><input type="checkbox" class="switch-input" id="opt-focus-loss" aria-label="失焦自动暂停并松键"><span class="switch switch-sm" aria-hidden="true"></span></label>
+                    <div class="play-mode-copy"><span class="play-mode-title">失焦自动暂停并松键 <em class="play-opt-note">仅前台模式生效；后台演奏时不生效</em></span><span class="play-mode-desc" id="focus-loss-desc">默认关闭（保持原有焦点保护/后台演奏行为）。开启后若在演奏中切走光遇，会自动暂停并松开所有按住的键，不自动切回前台；切回游戏后按 F5 或 F6 手动继续</span></div>
+                  </div>
+                  <div class="play-mode-row play-advanced-row" id="play-overlay-row">
+                    <label class="mini-switch" for="opt-overlay" title="原生透明悬浮控制条（默认关）"><input type="checkbox" class="switch-input" id="opt-overlay" aria-label="透明悬浮控制条"><span class="switch switch-sm" aria-hidden="true"></span></label>
+                    <div class="play-mode-copy"><span class="play-mode-title">透明悬浮控制条 <em class="play-opt-note">默认关闭 · Windows 原生小窗</em></span><span class="play-mode-desc" id="overlay-desc">开启后显示一个不抢焦点的置顶半透明小条，可拖动、暂停/继续、停止。若系统或远程桌面不允许叠加窗口，会自动关闭并保持主界面可用</span></div>
+                  </div>
+                </div>
+              </details>
+              <div class="play-diag" id="play-diagnostics">时序诊断：开始演奏后显示发送端延迟统计（只统计本软件发出按键的定时信息）</div>
               <div class="progress-wrap" id="progress-wrap" data-state="idle">
                 <div class="progress-label">演奏进度 <span>可拖动到任意位置，点开始从所选位置弹奏</span></div>
                 <div class="play-progress-hit">

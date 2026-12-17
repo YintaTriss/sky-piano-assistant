@@ -14,6 +14,8 @@
 from __future__ import annotations
 
 import math
+import os
+import statistics
 import threading
 import time
 from typing import Any
@@ -27,6 +29,8 @@ MSG_STOPPED = "已停止"
 MSG_FINISHED = "演奏结束！"
 
 _IDLE_STATES = ("idle", "finished", "stopped", "error")
+_LONG_HOLD_MAX_MS = 3000.0
+_LONG_HOLD_TAIL_MS = 900.0
 
 
 class PlayerError(Exception):
@@ -53,6 +57,16 @@ class PlayerEngine:
         self.same_key_mode: str = "off"
         self.same_key_guard_ms: float = 300.0
         self.countdown_s: float = max(0.0, float(countdown_s))
+        # 扩展演奏选项（在 play() 时快照，演奏中不可变）
+        self.long_hold: bool = False          # 长按模式：持续音乐器（小提琴/极光人声等）
+        self.precise_timing: bool = False     # 可选高精度等待（scoped 1ms timer + 末尾短自旋）
+        self.speed: float = 1.0               # 演奏倍速 0.5–1.5，试听不受影响
+        self._active_speed: float = 1.0
+        self._active_long_hold: bool = False
+        self._active_precise: bool = False
+        self._use_advanced: bool = False
+        self._diag_lock = threading.Lock()
+        self._diag: dict[str, Any] = {}
 
         self._generation: int = 0
         self._thread: threading.Thread | None = None
@@ -81,14 +95,14 @@ class PlayerEngine:
     _OCTAVE_PAIR = {"Y": "K", "U": "L", "I": ";", "O": "N", "P": "M", "H": ",", "J": ".", "K": "/",
                     "L": "Y", ";": "U", "N": "I", "M": "O", ",": "P", ".": "H", "/": "J"}
 
-    def _apply_same_key_guard(self, events: list[tuple[float, tuple[str, ...]]]) -> list[tuple[float, tuple[str, ...]]]:
+    def _apply_same_key_guard(self, events: list[tuple[float, tuple[str, ...]]], guard_override: float | None = None) -> list[tuple[float, tuple[str, ...]]]:
         """按物理琴键冷却过滤事件：同键重复间隔小于 guard_ms 时丢弃或换到相邻八度。
 
         游戏实测（同一 C4 连续重复）：<220ms 基本无法可靠重触发，250ms 约 5/7，>=300ms 稳定 7/7。
         这里只改变“要发送的按键事件”，不改写曲谱文件；其他不重复的键/和弦音照常保留。
         """
         mode = str(getattr(self, "same_key_mode", "off") or "off").lower()
-        guard = float(getattr(self, "same_key_guard_ms", 300.0) or 0.0)
+        guard = float(getattr(self, "same_key_guard_ms", 300.0) or 0.0) if guard_override is None else float(guard_override)
         if mode not in ("drop", "octave") or guard <= 0.0 or not events:
             return events
         last_kept: dict[str, float] = {}
@@ -188,7 +202,6 @@ class PlayerEngine:
             if self._state not in _IDLE_STATES:
                 raise PlayerError("正在演奏中")
             events, duration_ms = self._prepare_song(song)
-            events = self._apply_same_key_guard(events)
             self._generation += 1
             generation = self._generation
             song_title = song.get("title")
@@ -211,6 +224,20 @@ class PlayerEngine:
                     self._start_index = _i
                     break
             self._event_index = self._start_index
+            try:
+                _sp = float(getattr(self, "speed", 1.0) or 1.0)
+            except Exception:
+                _sp = 1.0
+            if not math.isfinite(_sp):
+                _sp = 1.0
+            self._active_speed = max(0.5, min(1.5, _sp))
+            self._active_long_hold = bool(getattr(self, "long_hold", False))
+            self._active_precise = bool(getattr(self, "precise_timing", False))
+            self._use_advanced = bool(self._active_long_hold or abs(self._active_speed - 1.0) > 1e-6)
+            events = self._apply_same_key_guard(events, guard_override=float(getattr(self, "same_key_guard_ms", 300.0) or 0.0) * self._active_speed)
+            self._events = events
+            self._event_count = len(events)
+            self._diag = {"sentGroups": 0, "plannedGroups": len(events), "lateSamplesMs": [], "activeSpeed": self._active_speed, "longHold": self._active_long_hold, "preciseTiming": self._active_precise, "maxSimultaneous": 0}
             self._origin = None
             self._paused_total = 0.0
             self._paused_at = None
@@ -224,7 +251,8 @@ class PlayerEngine:
             if self.countdown_s <= 0:
                 # 0 秒倒计时：同步进入 playing，避免调用方看到一闪而过的 counting。
                 self._state = "playing"
-                self._origin = now - start_pos / 1000.0
+                self._origin = now - start_pos / (1000.0 * self._active_speed)
+                self._start_diag_locked()
             else:
                 self._state = "counting"
                 self._message = MSG_COUNTING
@@ -268,13 +296,14 @@ class PlayerEngine:
                 self._paused_restart = False
                 self._state = "playing"
                 self._message = MSG_PLAYING
-                self._origin = now - float(self._frozen_position_ms) / 1000.0
+                self._origin = now - float(self._frozen_position_ms) / (1000.0 * self._active_speed)
                 self._paused_total = 0.0
                 self._paused_at = None
                 gen = self._generation
                 thread = threading.Thread(target=self._run, args=(gen,), name="SkyHelperPlayer", daemon=True)
                 self._thread = thread
                 self._cond.notify_all()
+                self._start_diag_locked()
                 thread.start()
                 return True
             if self._paused_at is not None:
@@ -358,7 +387,8 @@ class PlayerEngine:
                 return True
             self._state = "playing"
             self._message = MSG_PLAYING
-            self._origin = now - pos / 1000.0
+            self._origin = now - pos / (1000.0 * self._active_speed)
+            self._start_diag_locked()
             thread = threading.Thread(target=self._run, args=(gen,), name="SkyHelperPlayer", daemon=True)
             self._thread = thread
             try:
@@ -426,7 +456,7 @@ class PlayerEngine:
         origin = self._origin
         if origin is None:
             return self._clamp_position(self._frozen_position_ms)
-        elapsed_s = now - origin - self._paused_total
+        elapsed_s = (now - origin - self._paused_total) * float(getattr(self, "_active_speed", 1.0) or 1.0)
         return self._clamp_position(elapsed_s * 1000.0)
 
     def _release_all_locked(self, *, raise_errors: bool) -> None:
@@ -447,6 +477,84 @@ class PlayerEngine:
         if raise_errors and first_error is not None:
             raise first_error
 
+    def _start_diag_locked(self) -> None:
+        with self._diag_lock:
+            self._diag.setdefault('startedAt', time.time())
+
+    def _record_sent_locked(self, due: float, keys: tuple[str, ...], hold_ms: float) -> None:
+        actual = time.monotonic()
+        late = max(0.0, (actual - due) * 1000.0)
+        with self._diag_lock:
+            d = self._diag
+            d['sentGroups'] = int(d.get('sentGroups', 0)) + 1
+            samples = d.get('lateSamplesMs')
+            if not isinstance(samples, list):
+                samples = []
+                d['lateSamplesMs'] = samples
+            samples.append(late)
+            if len(samples) > 2000:
+                del samples[: len(samples) - 2000]
+            d['maxLateRawMs'] = max(float(d.get('maxLateRawMs', 0.0)), late)
+            d['lastHoldMs'] = round(float(hold_ms), 1)
+            d['maxHoldSeenMs'] = max(float(d.get('maxHoldSeenMs', 0.0)), float(hold_ms))
+            d['maxSimultaneous'] = max(int(d.get('maxSimultaneous', 0)), len(keys))
+
+    def diagnostics(self) -> dict[str, Any]:
+        with self._diag_lock:
+            d = dict(self._diag)
+            samples = list(d.pop('lateSamplesMs', []) or [])
+            samples.sort()
+            n = len(samples)
+            if n:
+                avg = sum(samples) / n
+                p95 = samples[min(n - 1, max(0, int(math.ceil(n * 0.95)) - 1))]
+                mx = samples[-1]
+                over10 = sum(1 for s in samples if s > 10.0)
+                over5 = sum(1 for s in samples if s > 5.0)
+            else:
+                avg = p95 = mx = 0.0; over10 = over5 = 0
+            return {
+                'mode': ('longHold' if d.get('longHold') else ('speed' if abs(float(d.get('activeSpeed', 1.0)) - 1.0) > 1e-6 else 'standard')),
+                'sentGroups': int(d.get('sentGroups', 0)), 'plannedGroups': int(d.get('plannedGroups', 0)),
+                'activeSpeed': float(d.get('activeSpeed', 1.0) or 1.0),
+                'longHold': bool(d.get('longHold', False)), 'preciseTiming': bool(d.get('preciseTiming', False)),
+                'avgLateMs': round(avg, 2), 'p95LateMs': round(p95, 2), 'maxLateMs': round(mx, 2),
+                'lateOver5ms': over5, 'lateOver10ms': over10, 'lateSamples': n,
+                'lastHoldMs': d.get('lastHoldMs'), 'maxHoldSeenMs': d.get('maxHoldSeenMs'),
+                'maxSimultaneous': int(d.get('maxSimultaneous', 0) or 0),
+            }
+
+    def _wait_for_offset_locked(self, origin: float, offset_s: float, generation: int) -> float | None:
+        """在持锁状态下等待歌曲 offset_s 对应的真实时刻；返回目标 monotonic 截止（可能已迟到），失配返回 None。
+        精确模式下 Windows 会由 _run scoped 提升 1ms 定时精度，并在最后 3ms 释放锁短自旋，避免 Condition.wait 粒度过粗。
+        """
+        speed = float(getattr(self, '_active_speed', 1.0) or 1.0)
+        while True:
+            if self._generation != generation or self._state not in ('playing', 'paused'):
+                return None
+            if self._state == 'paused':
+                self._cond.wait()
+                continue
+            origin = self._origin if self._origin is not None else origin
+            due = origin + self._paused_total + offset_s / speed
+            now = time.monotonic()
+            rem = due - now
+            if rem <= 0:
+                return due
+            if self._active_precise and rem <= 0.003:
+                self._cond.release()
+                try:
+                    while True:
+                        if self._generation != generation or self._state not in ('playing', 'paused'):
+                            return None
+                        if self._state == 'paused':
+                            break
+                        if time.monotonic() >= (self._origin or origin) + self._paused_total + offset_s / speed:
+                            return due
+                finally:
+                    self._cond.acquire()
+                continue
+            self._cond.wait(rem)
     def _handle_error(self, generation: int, exc: Exception) -> None:
         with self._cond:
             if self._generation != generation:
@@ -472,62 +580,56 @@ class PlayerEngine:
 
     # ------------------------------------------------------------------ 演奏线程
     def _run(self, generation: int) -> None:
+        ts_raised = False
         try:
+            if getattr(self, '_active_precise', False) and os.name == 'nt':
+                try:
+                    import ctypes
+                    if int(ctypes.windll.winmm.timeBeginPeriod(1)) == 0:
+                        ts_raised = True
+                except Exception:
+                    ts_raised = False
             with self._cond:
                 if self._generation != generation:
                     return
                 # ---- 倒计时阶段 ----
-                if self._state == "counting":
+                if self._state == 'counting':
                     while True:
                         end = self._countdown_end
                         now = time.monotonic()
                         if end is None or now >= end:
                             break
                         self._cond.wait(end - now)
-                        if self._generation != generation or self._state != "counting":
+                        if self._generation != generation or self._state != 'counting':
                             break
-                    if self._generation != generation or self._state != "counting":
+                    if self._generation != generation or self._state != 'counting':
                         return
                     now = time.monotonic()
                     start_pos = max(0.0, float(self._frozen_position_ms or 0.0))
-                    self._state = "playing"
+                    self._state = 'playing'
                     self._message = MSG_PLAYING
-                    self._origin = now - start_pos / 1000.0
+                    self._origin = now - start_pos / (1000.0 * float(self._active_speed or 1.0))
                     self._countdown_end = None
                     self._paused_total = 0.0
                     self._paused_at = None
-                elif self._state != "playing":
-                    # 例如 0 秒倒计时下在启动前就被 stop。
+                    self._start_diag_locked()
+                elif self._state != 'playing':
                     return
 
-                # ---- 演奏阶段：按绝对时间轴逐个事件处理 ----
+                # ---- 演奏阶段：绝对时间轴，每事件整组按下→保持→释放 ----
                 t0 = self._t0
                 total = self._event_count
-                for index in range(int(getattr(self, "_start_index", 0)), total):
+                for index in range(int(getattr(self, '_start_index', 0)), total):
                     if self._generation != generation:
                         return
                     time_ms, keys = self._events[index]
                     offset_s = max(0.0, (time_ms - t0) / 1000.0)
-
-                    # 1) 等到该事件的目标时刻；暂停期间时间轴冻结。
-                    while True:
-                        if self._generation != generation or self._state not in ("playing", "paused"):
-                            return
-                        if self._state == "paused":
-                            self._cond.wait()
-                            continue
-                        origin = self._origin
-                        if origin is None:
-                            origin = time.monotonic()
-                            self._origin = origin
-                        due = origin + self._paused_total + offset_s
-                        now = time.monotonic()
-                        if now >= due:
-                            break
-                        self._cond.wait(due - now)
-
-                    # 2) 在目标时刻按下整组键。先让后端做事件级同步激活（后台模式）。
-                    begin_event = getattr(self.key_backend, "begin_event", None)
+                    # 1) 等到目标时刻；暂停冻结时间轴；精确模式末尾短自旋。
+                    due = self._wait_for_offset_locked(self._origin or time.monotonic(), offset_s, generation)
+                    if due is None:
+                        return
+                    # 2) 整组按键。
+                    begin_event = getattr(self.key_backend, 'begin_event', None)
                     if callable(begin_event):
                         try:
                             begin_event()
@@ -537,37 +639,58 @@ class PlayerEngine:
                         self.key_backend.press(key)
                         self._pressed.append(key)
                     self._event_index = index + 1
-
-                    # 3) 保持时长：min(hold_ms, max(8, gap_to_next*0.8))；最后一组用 hold_ms。
+                    # 3) 计算保持时长（真实毫秒）：
+                    #    标准：min(hold_ms, max(8, 真实间隔*cap_ratio))，末组 hold_ms。
+                    #    长按：当前组延音到下一组起音之前（真实间隔-释放余量，上限3秒），末组尾音约0.9秒；
+                    #    不会跨到下一组导致叠音/卡键；暂停/停止/seek 的原生释放语义保持不变。
+                    speed = float(self._active_speed or 1.0)
                     if index + 1 < total:
-                        gap_ms = max(0.0, self._events[index + 1][0] - time_ms)
-                        hold_ms = min(self.hold_ms, max(8.0, gap_ms * float(self.hold_cap_ratio)))
+                        gap_real_ms = max(0.0, (self._events[index + 1][0] - time_ms) / speed)
                     else:
-                        hold_ms = self.hold_ms
-                    hold_end = time.monotonic() + max(0.0, hold_ms) / 1000.0
-                    while self._state == "playing" and self._generation == generation:
+                        gap_real_ms = None
+                    if self._active_long_hold:
+                        min_press_real = min(float(self.hold_ms), 120.0)
+                        if gap_real_ms is None:
+                            hold_real_ms = _LONG_HOLD_TAIL_MS / max(0.5, min(1.0, speed))
+                        else:
+                            hold_real_ms = min(_LONG_HOLD_MAX_MS, max(min_press_real, gap_real_ms - 12.0))
+                        hold_ms = hold_real_ms
+                    else:
+                        if gap_real_ms is None:
+                            hold_ms = float(self.hold_ms)
+                        else:
+                            hold_ms = min(float(self.hold_ms), max(8.0, gap_real_ms * float(self.hold_cap_ratio)))
+                        hold_ms = max(0.0, hold_ms)
+                    self._record_sent_locked(due, keys, hold_ms)
+                    hold_end = time.monotonic() + hold_ms / 1000.0
+                    while self._state == 'playing' and self._generation == generation:
                         remaining = hold_end - time.monotonic()
                         if remaining <= 0:
                             break
-                        self._cond.wait(remaining)
+                        if self._active_precise and remaining <= 0.003:
+                            self._cond.release()
+                            try:
+                                while self._state == 'playing' and self._generation == generation and time.monotonic() < hold_end:
+                                    pass
+                            finally:
+                                self._cond.acquire()
+                        else:
+                            self._cond.wait(remaining)
                     if self._generation != generation:
                         return
-                    # 4) 释放本组键。若等待期间被 pause/stop 打断，控制线程已释放并清空，
-                    #    这里对剩余已按键再释放一次（正常保持结束时真正执行释放）。
                     self._release_all_locked(raise_errors=True)
-                    if self._state not in ("playing", "paused"):
+                    if self._state not in ('playing', 'paused'):
                         return
                     if self._generation != generation:
                         return
-
-                # ---- 收尾：若最后一组保持期间被暂停，等恢复后再标记结束 ----
+                # ---- 收尾 ----
                 while True:
-                    if self._generation != generation or self._state not in ("playing", "paused"):
+                    if self._generation != generation or self._state not in ('playing', 'paused'):
                         return
-                    if self._state == "playing":
+                    if self._state == 'playing':
                         break
                     self._cond.wait()
-                self._state = "finished"
+                self._state = 'finished'
                 self._message = MSG_FINISHED
                 self._error = None
                 self._event_index = total
@@ -577,6 +700,12 @@ class PlayerEngine:
         except Exception as exc:
             self._handle_error(generation, exc)
         finally:
+            if ts_raised:
+                try:
+                    import ctypes
+                    ctypes.windll.winmm.timeEndPeriod(1)
+                except Exception:
+                    pass
             with self._cond:
                 if self._thread is threading.current_thread():
                     self._thread = None

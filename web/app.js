@@ -97,6 +97,11 @@
     backgroundPlay: true,
     sameKeyGuard: 'off',
     playMode: 'once',
+    longHold: false,
+    preciseTiming: false,
+    focusLossPause: false,
+    playbackSpeed: 1.0,
+    overlayEnabled: false,
     autoNextTimer: null,
     autoNextHandled: false,
     autoAdvancing: false,
@@ -411,6 +416,7 @@
     if (Object.prototype.hasOwnProperty.call(data || {}, 'backgroundPlay')) S.backgroundPlay = !!(data && data.backgroundPlay);
     if (Object.prototype.hasOwnProperty.call(data || {}, 'sameKeyGuard')) S.sameKeyGuard = normalizeGuardMode(data && data.sameKeyGuard);
     if (Object.prototype.hasOwnProperty.call(data || {}, 'playMode')) S.playMode = normalizePlayMode(data && data.playMode);
+    readPlaybackSettings(data || {});
     applyHotkeys();
     syncPlayModeUI();
     syncBackgroundUI();
@@ -1852,6 +1858,7 @@
     if (desc) desc.textContent = on ? '已开启：不置顶、不切换窗口，直接向光遇窗口发送按键（可把助手最小化/切到别的窗口）' : '开启后不置顶、不切换窗口，直接向光遇窗口发送按键';
     var hint = $('play-hint-text');
     if (hint) hint.innerHTML = on ? '后台演奏已开启：不会置顶或切换窗口，按键直接发送到光遇窗口；按 <b data-hotkey="pause">F6</b> 暂停/继续，按 <b data-hotkey="stop">F7</b> 可随时停止。' : '开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="pause">F6</b> 暂停/继续，按 <b data-hotkey="stop">F7</b> 可随时停止。';
+    try { syncAdvancedUI(); } catch (e) {}
     var cd = $('countdown-label-text');
     if (cd) cd.textContent = on ? '即将开始演奏 · 后台模式，无需切换窗口' : '即将开始演奏 · 请保持光遇窗口在前台';
     applyHotkeys();
@@ -1871,7 +1878,8 @@
       eventCount: isFiniteNum(raw.eventCount) ? Number(raw.eventCount) : 0,
       countdownMs: isFiniteNum(raw.countdownMs) ? Math.max(0, Number(raw.countdownMs)) : 0,
       message: raw.message ? String(raw.message) : '',
-      error: raw.error ? String(raw.error) : null
+      error: raw.error ? String(raw.error) : null,
+      diagnostics: (raw.diagnostics && typeof raw.diagnostics === 'object') ? raw.diagnostics : null
     };
   }
   function normalizeSky(sky) {
@@ -1892,6 +1900,44 @@
     toast(text, level);
   }
 
+  var PLAYBACK_SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5];
+  function normalizePlaybackSpeed(v) {
+    var n = Number(v); if (!isFinite(n)) return 1.0; var best = 1.0, diff = 1e9;
+    for (var i = 0; i < PLAYBACK_SPEEDS.length; i++) { var d = Math.abs(PLAYBACK_SPEEDS[i] - n); if (d < diff) { diff = d; best = PLAYBACK_SPEEDS[i]; } }
+    return best;
+  }
+  function readPlaybackSettings(data) {
+    if (!data || typeof data !== 'object') return;
+    if (Object.prototype.hasOwnProperty.call(data, 'longHold')) S.longHold = !!data.longHold;
+    if (Object.prototype.hasOwnProperty.call(data, 'preciseTiming')) S.preciseTiming = !!data.preciseTiming;
+    if (Object.prototype.hasOwnProperty.call(data, 'focusLossPause')) S.focusLossPause = !!data.focusLossPause;
+    if (Object.prototype.hasOwnProperty.call(data, 'playbackSpeed')) S.playbackSpeed = normalizePlaybackSpeed(data.playbackSpeed);
+    if (Object.prototype.hasOwnProperty.call(data, 'overlayEnabled')) S.overlayEnabled = !!data.overlayEnabled;
+    syncAdvancedUI();
+  }
+  function syncAdvancedUI() {
+    var lh = $('opt-long-hold'), pt = $('opt-precise-timing'), fl = $('opt-focus-loss'), ov = $('opt-overlay'), sp = $('opt-play-speed');
+    if (lh) lh.checked = !!S.longHold; if (pt) pt.checked = !!S.preciseTiming; if (fl) fl.checked = !!S.focusLossPause; if (ov) ov.checked = !!S.overlayEnabled;
+    if (sp) sp.value = String(normalizePlaybackSpeed(S.playbackSpeed));
+    var locked = isEngineActive((S.player && S.player.state) || 'idle') || !!S.controlBusy;
+    if (lh) lh.disabled = locked; if (pt) pt.disabled = locked; if (fl) fl.disabled = locked; if (sp) sp.disabled = locked; if (ov) ov.disabled = !!S.controlBusy;
+    var sm = $('play-advanced-summary');
+    if (sm) sm.textContent = '长按' + (S.longHold ? '开' : '关') + ' · ' + (S.preciseTiming ? '高精度' : '标准计时') + ' · 失焦保护' + (S.focusLossPause ? '开' : '关') + ' · 悬浮条' + (S.overlayEnabled ? '开' : '关');
+    var sd = $('play-speed-desc'); if (sd) sd.textContent = '当前 ' + normalizePlaybackSpeed(S.playbackSpeed) + '×。只改变自动演奏速度，不改谱面，也不影响“试听原谱”；先停止演奏再调整';
+    var fd = $('focus-loss-desc'); if (fd) fd.textContent = S.backgroundPlay ? '当前后台演奏已开启，此项不会生效；想用失焦自动暂停，请先关闭“后台演奏”。开启后切走光遇会自动暂停并松键，不自动抢焦点，切回后按 F5/F6 继续。' : '默认关闭（保持原有前台焦点守护）。开启后若在演奏中切走光遇，会自动暂停并松开所有按住的键，不自动切回前台；切回游戏后按 F5 或 F6 手动继续';
+  }
+  async function setPlaybackSetting(patch, okMsg) {
+    if (S.controlBusy) return;
+    S.controlBusy = true; updatePlayerDisplay();
+    try {
+      var data = await request('/api/player/mode', { method: 'POST', json: patch, timeout: 12000 });
+      if (!data.ok) throw apiError(data, '保存演奏设置失败');
+      readPlaybackSettings(data);
+      applyPlayerPayload({ player: data.player, sky: data.sky, notice: data.notice, selectedId: data.selectedId, backgroundPlay: data.backgroundPlay, sameKeyGuard: data.sameKeyGuard, playMode: data.playMode, longHold: data.longHold, preciseTiming: data.preciseTiming, focusLossPause: data.focusLossPause, playbackSpeed: data.playbackSpeed, overlayEnabled: data.overlayEnabled });
+      updatePlayerDisplay(); if (okMsg) toast(okMsg, 'info', { ttl: 2600 });
+    } catch (err) { toast((err && err.message ? err.message : String(err)), 'error'); updatePlayerDisplay(); }
+    finally { S.controlBusy = false; updatePlayerDisplay(); queuePlayerRefresh(100); }
+  }
   function normalizePlayMode(mode) {
     var m = String(mode || 'once'); return (m === 'once' || m === 'sequence' || m === 'shuffle' || m === 'repeat_one') ? m : 'once';
   }
@@ -1990,6 +2036,7 @@
       S.playMode = normalizePlayMode(data.playMode);
       syncPlayModeUI();
     }
+    readPlaybackSettings(data);
     if (opts.allowSelection !== false && S.selectionPending === null && data.selectedId !== undefined) {
       var startedAt = opts.requestStartedAt || 0;
       var serverSel = (data.selectedId === null || data.selectedId === undefined || data.selectedId === '') ? null : String(data.selectedId);
@@ -2244,6 +2291,17 @@
     var guardInput = $('opt-same-key-guard');
     if (guardInput) guardInput.disabled = locked || !!S.controlBusy;
     var delBtnState = $('btn-delete-song'); if (delBtnState) delBtnState.disabled = !!S.controlBusy || (sameSong && engineActive);
+    syncAdvancedUI();
+    var diagEl = $('play-diagnostics');
+    if (diagEl) {
+      var dg = p.diagnostics;
+      if (dg && Number(dg.sentGroups) > 0) {
+        var spdTxt = Number(dg.activeSpeed || 1).toFixed(2).replace(/\.?0+$/, '') + '×';
+        diagEl.textContent = '时序诊断：已发 ' + dg.sentGroups + ' 组 · 平均延迟 ' + Number(dg.avgLateMs || 0).toFixed(1) + ' ms · P95 ' + Number(dg.p95LateMs || 0).toFixed(1) + ' ms · 最大 ' + Number(dg.maxLateMs || 0).toFixed(1) + ' ms · >10ms ' + Number(dg.lateOver10ms || 0) + ' 次 · ' + (dg.preciseTiming ? '高精度' : '标准计时') + ' / ' + spdTxt + (dg.longHold ? ' / 长按' : '') + ' · 仅发送端统计';
+      } else {
+        diagEl.textContent = '时序诊断：开始演奏后显示发送端延迟统计（只统计本软件发出按键的定时信息，不代表游戏内发声延迟）';
+      }
+    }
     updateAuditionUI();
   }
 
@@ -2822,6 +2880,11 @@
     if (guardSelect) guardSelect.addEventListener('change', function () { setSameKeyGuard(guardSelect.value); });
     var playModeSel = $('opt-play-mode');
     if (playModeSel) playModeSel.addEventListener('change', function () { setPlayMode(playModeSel.value); });
+    var longHoldCb = $('opt-long-hold'); if (longHoldCb) longHoldCb.addEventListener('change', function () { setPlaybackSetting({ longHold: longHoldCb.checked }, longHoldCb.checked ? '已开启长按模式：适合小提琴、极光人声等持续音乐器，建议先试听/小音量验证' : '已关闭长按模式：恢复逐音短按（默认）'); });
+    var preciseCb = $('opt-precise-timing'); if (preciseCb) preciseCb.addEventListener('change', function () { setPlaybackSetting({ preciseTiming: preciseCb.checked }, preciseCb.checked ? '已开启高精度计时（实验性）：更耗 CPU/电量，实际效果取决于电脑负载' : '已关闭高精度计时：恢复标准等待'); });
+    var focusLossCb = $('opt-focus-loss'); if (focusLossCb) focusLossCb.addEventListener('change', function () { setPlaybackSetting({ focusLossPause: focusLossCb.checked }, focusLossCb.checked ? '已开启失焦自动暂停并松键' : '已关闭失焦自动暂停'); });
+    var overlayCb = $('opt-overlay'); if (overlayCb) overlayCb.addEventListener('change', function () { setPlaybackSetting({ overlayEnabled: overlayCb.checked }, overlayCb.checked ? '已请求开启透明悬浮控制条（Windows 原生小窗）' : '已关闭透明悬浮控制条'); });
+    var speedSel = $('opt-play-speed'); if (speedSel) speedSel.addEventListener('change', function () { setPlaybackSetting({ playbackSpeed: Number(speedSel.value) }, '演奏倍速：' + normalizePlaybackSpeed(speedSel.value) + '×'); });
     var vocalArrCb = $('opt-vocal-arrangement'), instArrCb = $('opt-instrument-arrangement');
     if (vocalArrCb) vocalArrCb.addEventListener('change', function () { if (vocalArrCb.checked && instArrCb) instArrCb.checked = false; syncArrangementUI(); });
     if (instArrCb) instArrCb.addEventListener('change', function () { if (instArrCb.checked && vocalArrCb) vocalArrCb.checked = false; syncArrangementUI(); });

@@ -1243,7 +1243,9 @@
     if (track && fill) {
       var p = job.progress;
       var det = !!(p && isFinite(p.total) && p.total > 0);
-      if (det) {
+      var mWork = String(job.stageMessage || msg || '');
+      var separationPending = det && job.stage === 'transcribe' && Number(p.done) === 0 && /正在分离|分离.*准备/.test(mWork);
+      if (det && !separationPending) {
         var ratio = Math.max(0, Math.min(1, p.done / p.total));
         var widthTxt = (ratio * 100).toFixed(1) + '%';
         if (fill.style.width !== widthTxt) fill.style.width = widthTxt;
@@ -1708,15 +1710,16 @@
       syncPlayerCard();
       return true;
     }
-    if (S.audition) stopAudition(true, true);
-    S.auditionStartMs = 0; S.auditionDragging = false; S.playStartMs = 0; S.playDragging = false; S.playSeeking = false; S.playingAfterScrub = false;
-    updateAuditionUI();
+    // 试听不因在左侧切换/浏览其他曲目而中断：当前试听音频继续播放；只有明确点“停止试听”或对另一首点“试听”才切换。
+    if (!S.audition) { S.auditionStartMs = 0; S.auditionDragging = false; }
+    S.playStartMs = 0; S.playDragging = false; S.playSeeking = false; S.playingAfterScrub = false;
     var prev = S.selectedId;
     S.selectedId = id;
     S.selectionPending = id;
     S.selectionChangedAt = Date.now();
     highlightSelectedSong();
     syncPlayerCard();
+    updateAuditionUI();
     updatePlayingHighlight();
     try {
       var data = await request('/api/selection', { method: 'POST', json: { id: id }, timeout: 10000 });
@@ -1734,6 +1737,7 @@
         S.selectionChangedAt = Date.now();
         highlightSelectedSong();
         syncPlayerCard();
+        updateAuditionUI();
         updatePlayingHighlight();
       }
       if (!opts.quiet) toast('切换曲目失败：' + err.message, 'error');
@@ -2320,16 +2324,19 @@
   function clampMs(v, dur) { v = Number(v) || 0; dur = Number(dur) || 0; if (!(dur > 0)) return 0; return Math.max(0, Math.min(dur, v)); }
   function updateAuditionUI() {
     var btn = $('btn-audition'), txt = $('btn-audition-text'); var st = S.audition; var active = !!st; var pState = S.player && S.player.state; var engineActive = isEngineActive(pState);
+    var selectedIdNow = (S.selectedId !== null && S.selectedId !== undefined) ? String(S.selectedId) : '';
+    var sameAudition = active && String(st.songId || '') === selectedIdNow;
     var dur = active ? st.durationMs : selectedSongDurationMs();
     var shownMs = active ? (S.auditionDragging ? S.auditionDragMs : (st.elapsedMs || 0)) : (S.auditionDragging ? S.auditionDragMs : (S.auditionStartMs || 0));
     shownMs = clampMs(shownMs, dur);
-    if (btn) { btn.disabled = !active && (!!S.auditionLoading || engineActive || !!S.controlBusy); btn.classList.toggle('is-playing', active); btn.setAttribute('aria-pressed', active ? 'true' : 'false'); }
-    var audIcon = $('audition-icon'); if (audIcon) { var wantIcon = active ? '#i-stop' : '#i-play'; if (audIcon.getAttribute('href') !== wantIcon) audIcon.setAttribute('href', wantIcon); }
+    if (btn) { btn.disabled = !active && (!!S.auditionLoading || engineActive || !!S.controlBusy); btn.classList.toggle('is-playing', sameAudition); btn.setAttribute('aria-pressed', sameAudition ? 'true' : 'false'); }
+    var audIcon = $('audition-icon'); if (audIcon) { var wantIcon = sameAudition ? '#i-stop' : '#i-play'; if (audIcon.getAttribute('href') !== wantIcon) audIcon.setAttribute('href', wantIcon); }
     var kbP = $('keyboard-panel'), kbT = $('kb-tip');
     if (kbP) kbP.classList.toggle('is-playing', active || (isEngineActive(S.player && S.player.state)));
     if (kbT) { if (active) kbT.textContent = '试听原谱中 · 琴键随音符亮起'; else if (!isEngineActive(S.player && S.player.state)) kbT.textContent = '键位示意'; }
     if (txt) {
-      if (active) { txt.textContent = '停止试听 · ' + formatPlayTime(shownMs) + ' / ' + formatPlayTime(dur); }
+      if (sameAudition) { txt.textContent = '停止试听 · ' + formatPlayTime(shownMs) + ' / ' + formatPlayTime(dur); }
+      else if (active) { txt.textContent = '试听这首（当前正在试听另一首）'; }
       else if (S.auditionLoading) txt.textContent = '正在读取原谱…';
       else if (S.auditionStartMs > 0) txt.textContent = '▶ 从 ' + formatPlayTime(S.auditionStartMs) + ' 试听原谱（不弹游戏）';
       else txt.textContent = '试听原谱（只听，不弹游戏）';
@@ -2382,7 +2389,13 @@
     try { updatePlayerDisplay(); } catch (e) {}
   }
   async function toggleAudition() {
-    if (S.audition) { stopAudition(false, false); return; }
+    if (S.audition) {
+      var playingId = String(S.audition.songId || '');
+      var wantedId = (S.selectedId !== null && S.selectedId !== undefined) ? String(S.selectedId) : '';
+      if (playingId === wantedId) { stopAudition(false, false); return; }
+      // 正在试听 A 时在左侧选中 B 并点“试听这首”：从 B 开头切换试听（不是无声打断）
+      stopAudition(true, false); S.auditionStartMs = 0;
+    }
     if (S.auditionLoading) return;
     var pState = S.player && S.player.state; if (isEngineActive(pState)) { toast('正在游戏里演奏，请先停止游戏演奏再试听原谱', 'warn', { ttl: 2800 }); return; }
     var id = (S.selectedId !== null && S.selectedId !== undefined && S.selectedId !== '') ? String(S.selectedId) : ''; if (!id) { toast('请先在曲库中点选一首曲谱，再试听原谱', 'warn'); return; }

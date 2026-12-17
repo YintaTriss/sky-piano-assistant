@@ -137,11 +137,16 @@ def _midi_for(stem_wav: str, mid_path: str, *, kind: str, on_log=None) -> Any:
     return pretty_midi.PrettyMIDI(mid_path)
 
 
-def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None) -> tuple[list[tuple[int, int]], int]:
-    """人声轨 -> 单旋律（最高音线，max_poly=1）-> 合并 350ms 内同键碎音。"""
+def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None, *, max_poly: int = 1, merge_ms: int = 350) -> tuple[list[tuple[int, int]], int]:
+    """提取音符行。
+
+    人声轨：单旋律（最高音线，max_poly=1）并合并 350ms 内同键碎音。
+    器乐/钢琴轨：max_poly=3 的多声部转录，保留主奏同时保留左手低音与和声，
+    不再只取最高音（此前纯钢琴曲会被剥成单旋律，低音几乎全丢）。
+    """
     from m2s_skill import pipeline
     out_sheet = str(work / (sheet_name + ".txt"))
-    pipeline.midi_to_sheet(mid_path, out_sheet, name=sheet_name, max_poly=1, want_preview=False)
+    pipeline.midi_to_sheet(mid_path, out_sheet, name=sheet_name, max_poly=int(max_poly), want_preview=False)
     raw = Path(out_sheet).read_bytes()
     txt = raw.decode("utf-16") if raw[:2] == b"\xff\xfe" else raw.decode("utf-8-sig")
     sheet = json.loads(txt)[0]
@@ -150,7 +155,7 @@ def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None) -> tup
     last: dict[int, int] = {}
     for n in notes:
         k = int(str(n["key"]).split("Key")[-1]); t = int(n["time"])
-        if k in last and t - last[k] < 350:
+        if merge_ms and merge_ms > 0 and k in last and t - last[k] < int(merge_ms):
             continue
         out.append((t, k)); last[k] = t
     return out, len(notes)
@@ -216,6 +221,18 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
     return final, {"song": song, "stats": stats}
 
 
+def _wav_rms(path: str | Path) -> float:
+    """读取 16-bit PCM 波形 RMS，用于判断 Demucs 人声轨是否几乎为空。"""
+    import wave
+    import numpy as np
+    with wave.open(str(path), "rb") as w:
+        raw = w.readframes(w.getnframes())
+        if not raw:
+            return 0.0
+        x = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+        return float(np.sqrt(np.mean(x * x)))
+
+
 def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author: str = "", transcribed: str = "", mode: str = MODE_AUTO,
                  on_stage: Callable[[str], None] | None = None, on_progress: Callable[[Any, Any, Any], None] | None = None,
                  on_log: Callable[[str], None] | None = None) -> dict[str, Any]:
@@ -232,48 +249,60 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
     work = Path(tempfile.mkdtemp(prefix="sky-arrange-"))
     try:
         if on_stage: on_stage(("正在分离低音与器乐伴奏（本机 Demucs，约需 1 分钟/首）…" if instrumental else "正在分离人声、低音与伴奏（本机 Demucs，约需 1 分钟/首）…"))
-        if on_progress: on_progress(0, 4, "正在分离" + ("低音与器乐伴奏…" if instrumental else "人声、低音与伴奏…"))
+        if on_progress: on_progress(0, 100, "正在分离" + ("低音与器乐伴奏…" if instrumental else "人声、低音与伴奏…"))
         stems = separate_stems(str(audio_path), work, on_log=on_log)
-        if on_progress: on_progress(1, 4, "正在提取" + lead_label + "旋律…")
-        if on_stage: on_stage("正在提取" + lead_label + "旋律（" + ("器乐伴奏轨" if instrumental else "纯人声轨") + "）…")
+        # 纯钢琴等无有效人声的音频：即使选了人声优先，也自动切换到器乐多声部路径，避免只抽到零星高音。
+        inst_path = instrumental
+        auto_fallback = False
+        if not inst_path:
+            try:
+                _vr = _wav_rms(stems["vocals"]); _orr = _wav_rms(stems["other"]); _br = _wav_rms(stems["bass"])
+                if _vr < 0.04 * max(_orr, _br, 1.0):
+                    inst_path = True; auto_fallback = True; lead_label = "器乐主奏"
+            except Exception:
+                pass
+        if on_progress: on_progress(55, 100, ("正在识别器乐主奏与低音伴奏…" if inst_path else ("正在提取" + lead_label + "旋律…")))
+        if on_stage: on_stage(("正在多声部识别钢琴/器乐旋律与低音伴奏（保留左手和声）…" if inst_path else ("正在提取" + lead_label + "旋律（纯人声轨）…")))
         other_notes: list[Any] = []
         other_midi = None
-        if instrumental:
+        if inst_path:
             mid_lead = str(work / "other_lead.mid")
             other_midi = _midi_for(stems["other"], mid_lead, kind="other", on_log=on_log)
-            vocal_raw, vocal_sheet_count = _vocal_notes(mid_lead, work, "other_lead", on_log=on_log)
+            # 纯音乐（尤其独奏钢琴）：用多声部转录保留左手低音/伴奏；单旋律提取会漏掉大部分低音。
+            vocal_raw, vocal_sheet_count = _vocal_notes(mid_lead, work, "other_lead", on_log=on_log, max_poly=3, merge_ms=0)
         else:
             mid_v = str(work / "vocals.mid")
             _midi_for(stems["vocals"], mid_v, kind="vocals", on_log=on_log)
             vocal_raw, vocal_sheet_count = _vocal_notes(mid_v, work, "vocals", on_log=on_log)
-        if on_progress: on_progress(2, 4, "正在提取贝斯低音…")
+        if on_progress: on_progress(70, 100, "正在提取贝斯低音…")
         if on_stage: on_stage("正在提取贝斯低音（独立低音轨）…")
         m_b = _midi_for(stems["bass"], str(work / "bass.mid"), kind="bass", on_log=on_log)
         bass_notes = list(m_b.instruments[0].notes) if m_b.instruments else []
         if effective_mode == MODE_CONT:
-            if on_progress: on_progress(3, 4, "正在提取连续高音伴奏…")
+            if on_progress: on_progress(84, 100, "正在提取连续高音伴奏…")
             if on_stage: on_stage("正在提取连续高音伴奏（独立伴奏轨）…")
             if other_midi is None:
                 other_midi = _midi_for(stems["other"], str(work / "other.mid"), kind="other", on_log=on_log)
             other_notes = list(other_midi.instruments[0].notes) if other_midi.instruments else []
         else:
-            if on_progress: on_progress(3, 4, "正在整理低音根音与自动和弦素材…")
+            if on_progress: on_progress(84, 100, "正在整理低音根音与自动和弦素材…")
             if on_stage: on_stage("正在整理低音根音与自动和弦素材…")
-        if on_progress: on_progress(4, 4, "正在编排" + lead_label + "旋律、低音与高音层…")
+        if on_progress: on_progress(94, 100, "正在编排" + lead_label + "旋律、低音与高音层…")
         if on_stage: on_stage("正在编排" + lead_label + "旋律、低音与高音伴奏…")
         base = _sanitize(name or Path(str(audio_path)).stem or "未命名曲谱")
-        title = base + TITLE_SUFFIX[mode]
+        title = base + TITLE_SUFFIX[(MODE_INST_AUTO if effective_mode == MODE_AUTO else MODE_INST_CONT) if auto_fallback else mode]
         final, built = _build_sheet(vocal_raw, bass_notes, other_notes, effective_mode, title, author, transcribed)
         built["stats"]["mode"] = mode
         built["stats"]["lead"] = lead_label
-        if instrumental and "vocal" in built["stats"]["layers"]:
+        if inst_path and "vocal" in built["stats"]["layers"]:
             built["stats"]["layers"]["lead"] = built["stats"]["layers"].pop("vocal", 0)
         out_dirp = Path(out_dir); out_dirp.mkdir(parents=True, exist_ok=True)
         out_path = out_dirp / (title + ".txt")
         payload = b"\xff\xfe" + json.dumps(built["song"], ensure_ascii=False).encode("utf-16le")
         out_path.write_bytes(payload)
         stats = built["stats"]
-        title_label = (("纯音乐优先 · " if instrumental else "人声优先 · ") + ("自动和弦高音" + ("（推荐）" if effective_mode == MODE_AUTO else "") if effective_mode == MODE_AUTO else "连续原声高音"))
+        title_label = (("纯音乐优先 · " if inst_path else "人声优先 · ") + ("自动和弦高音" + ("（推荐）" if effective_mode == MODE_AUTO else "") if effective_mode == MODE_AUTO else "连续原声高音"))
+        if on_progress: on_progress(100, 100, "正在写入并校验琴谱…")
         elapsed = round(time.time() - t0, 1)
         durations = [float(n.start) for n in list(bass_notes)] + [float(n.end) for n in list(bass_notes)]
         last_ms = final[-1][0] if final else 0
@@ -282,11 +311,11 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 "melody": {"total": int(stats.get("melody_total", 0)), "kept": int(stats.get("melody_kept", 0)), "rate": float(stats.get("melody_rate", 0))},
                 "arrangement": stats}
         notes = [(int(t), "1Key%d" % int(k)) for t, k in final]
-        report_lines = ["已生成光遇琴谱（" + ("纯音乐优先编曲" if instrumental else "人声优先编曲") + "）：" + str(out_path), "", "编曲风格：" + (title_label),
+        report_lines = ["已生成光遇琴谱（" + ("纯音乐优先编曲" if inst_path else "人声优先编曲") + "）：" + str(out_path), "", "编曲风格：" + (title_label),
                         "原始音符 %d → 输出音符 %d" % (int(stats.get("src_notes", 0)), len(notes)),
                         "分层：" + ", ".join("%s=%s" % (k, v) for k, v in stats.get("layers", {}).items()),
-                        lead_label + "旋律保留 %d/%d（%.1f%%）" % (stats.get("melody_kept", 0), stats.get("melody_total", 0), stats.get("melody_rate", 0)),
-                        "引擎：本机 Demucs 分轨 + Basic Pitch ONNX + " + ("纯音乐优先编排" if instrumental else "人声优先编排") + "（未上传云端）", "总耗时 %.1f 秒" % elapsed]
+                        ("器乐音符保留（含主奏与低音伴奏） %d/%d（%.1f%%）" if inst_path else (lead_label + "旋律保留 %d/%d（%.1f%%）")) % (stats.get("melody_kept", 0), stats.get("melody_total", 0), stats.get("melody_rate", 0)),
+                        "引擎：本机 Demucs 分轨 + Basic Pitch ONNX + " + ("纯音乐优先编排" if inst_path else "人声优先编排") + "（未上传云端）", "总耗时 %.1f 秒" % elapsed] + (["自动检测：人声轨能量极低（未检测到有效人声），已自动改用纯音乐多声部编曲。"] if auto_fallback else [])
         return {"out": str(out_path), "info": info, "notes": notes, "elapsed_s": elapsed, "report": "\n".join(report_lines), "preview": "",
                 "png": [], "png_skipped": True, "arrangement": stats, "verify": {"encoding": "UTF-16LE(BOM)", "noteCount": len(notes), "polyphony": max(collections.Counter(t for t, k in final).values()) if final else 0, "durationMs": last_ms}, "steps": []}
     finally:

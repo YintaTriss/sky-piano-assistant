@@ -2032,6 +2032,7 @@
     else if (displayState === 'error') { statusText = p.error || p.message || '演奏出现异常，请稍后重试'; tone = 'error'; }
     else if (displayState === 'idle') { statusText = '准备就绪'; extra = '按 ' + S.hotkeys.start + ' 开始演奏'; tone = 'idle'; }
     else { statusText = '准备就绪'; extra = '按 ' + S.hotkeys.start + ' 或点击开始演奏'; tone = 'idle'; }
+    if (S.audition && !engineActive) { statusText = '正在试听原谱《' + (S.audition.title || titleText) + '》'; extra = '仅本机合成 · 不弹游戏'; tone = 'playing'; }
     setText('player-status', statusText);
     setText('player-status-sub', extra);
     var row = $('play-status-row'); if (row) row.dataset.state = tone;
@@ -2189,11 +2190,12 @@
     var shownMs = active ? (S.auditionDragging ? S.auditionDragMs : (st.elapsedMs || 0)) : (S.auditionDragging ? S.auditionDragMs : (S.auditionStartMs || 0));
     shownMs = clampMs(shownMs, dur);
     if (btn) { btn.disabled = !active && (!!S.auditionLoading || engineActive || !!S.controlBusy); btn.classList.toggle('is-playing', active); btn.setAttribute('aria-pressed', active ? 'true' : 'false'); }
+    var audIcon = $('audition-icon'); if (audIcon) { var wantIcon = active ? '#i-stop' : '#i-play'; if (audIcon.getAttribute('href') !== wantIcon) audIcon.setAttribute('href', wantIcon); }
     var kbP = $('keyboard-panel'), kbT = $('kb-tip');
     if (kbP) kbP.classList.toggle('is-playing', active || (isEngineActive(S.player && S.player.state)));
     if (kbT) { if (active) kbT.textContent = '试听原谱中 · 琴键随音符亮起'; else if (!isEngineActive(S.player && S.player.state)) kbT.textContent = '键位示意'; }
     if (txt) {
-      if (active) { txt.textContent = '■ 停止试听 · ' + formatPlayTime(shownMs) + ' / ' + formatPlayTime(dur); }
+      if (active) { txt.textContent = '停止试听 · ' + formatPlayTime(shownMs) + ' / ' + formatPlayTime(dur); }
       else if (S.auditionLoading) txt.textContent = '正在读取原谱…';
       else if (S.auditionStartMs > 0) txt.textContent = '▶ 从 ' + formatPlayTime(S.auditionStartMs) + ' 试听原谱（不弹游戏）';
       else txt.textContent = '试听原谱（只听，不弹游戏）';
@@ -2212,6 +2214,7 @@
     try { if (st.master) st.master.disconnect(); } catch (e3) {}
     try { var pr = st.ctx.close(); if (pr && pr.catch) pr.catch(function () {}); } catch (e4) {}
     updateAuditionUI();
+    setTimeout(function () { try { if (!S.audition) updatePlayerDisplay(); } catch (e) {} }, 0);
     if (!silent) toast(pos > 0 ? ('已停止试听原谱；进度保留在 ' + formatPlayTime(pos) + '，再点试听可从那里继续') : '已停止试听原谱（没有向游戏发送任何按键）', 'info', { ttl: 2800 });
   }
   function scheduleAuditionPlayback(data, offsetMs, ctx) {
@@ -2242,6 +2245,7 @@
     S.audition = st; S.auditionStartMs = offset; S.auditionDragging = false;
     st.timer = setInterval(pumpAudition, 40); st.progressTimer = setInterval(function () { if (S.audition === st && !S.auditionDragging) updateAuditionUI(); }, 180);
     pumpAudition(); updateAuditionUI();
+    try { updatePlayerDisplay(); } catch (e) {}
   }
   async function toggleAudition() {
     if (S.audition) { stopAudition(false, false); return; }

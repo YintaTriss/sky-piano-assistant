@@ -451,11 +451,7 @@
                 <div class="status-line"><span class="status-dot" id="play-status-dot" aria-hidden="true"></span><span class="status-text" id="player-status">准备就绪</span></div>
                 <span class="status-extra" id="player-status-sub"></span>
               </div>
-              <div class="progress-wrap" id="progress-wrap" data-state="idle">
-                <div class="play-progress" id="play-progress" role="progressbar" aria-label="演奏进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="play-progress-fill" id="play-progress-fill"></div></div>
-                <input type="range" class="play-seek" id="play-seek" min="0" max="0" step="50" value="0" aria-label="演奏进度，可拖动跳转到任意位置">
-                <div class="progress-times"><span class="time-current" id="play-current">0:00</span><span class="time-pct" id="play-percent">0%</span><span class="time-total" id="play-total">0:00</span></div>
-              </div>
+                <div class="audition-seek-row top-audition-seek" id="audition-seek-row"><span class="seek-caption">试听进度</span><span class="audition-time" id="audition-current">0:00</span><input type="range" class="audition-seek" id="audition-seek" min="0" max="0" step="50" value="0" aria-label="试听原谱进度，可拖动跳转到任意位置"><span class="audition-time" id="audition-total">0:00</span></div>
               <div class="sky-warning" id="sky-warning" hidden>
                 <svg class="icon" aria-hidden="true"><use href="#i-cloud-off"/></svg>
                 <div><strong>还没有检测到光遇游戏窗口</strong><span>请先打开电脑端《光·遇》并进入游戏，检测到后这里会自动变为「已检测到」，就可以开始演奏啦。</span></div>
@@ -482,7 +478,13 @@
                 <button type="button" class="btn-audition" id="btn-audition" aria-pressed="false" title="按原谱全部音符在本机合成钢琴声试听：不向光遇发送任何按键，不受同键快连保护影响">
                   <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-audition-text">试听原谱（只听，不弹游戏）</span>
                 </button>
-                <div class="audition-seek-row" id="audition-seek-row"><span class="audition-time" id="audition-current">0:00</span><input type="range" class="audition-seek" id="audition-seek" min="0" max="0" step="50" value="0" aria-label="试听原谱进度，可拖动跳转到任意位置"><span class="audition-time" id="audition-total">0:00</span></div>
+
+              </div>
+              <div class="progress-wrap" id="progress-wrap" data-state="idle">
+                <div class="progress-label">演奏进度 <span>可拖动到任意位置，点开始从所选位置弹奏</span></div>
+                <div class="play-progress" id="play-progress" role="progressbar" aria-label="演奏进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="play-progress-fill" id="play-progress-fill"></div></div>
+                <input type="range" class="play-seek" id="play-seek" min="0" max="0" step="50" value="0" aria-label="演奏进度，可拖动跳转到任意位置">
+                <div class="progress-times"><span class="time-current" id="play-current">0:00</span><span class="time-pct" id="play-percent">0%</span><span class="time-total" id="play-total">0:00</span></div>
               </div>
               <div class="controls" id="play-controls">
                 <button type="button" class="btn-play" id="btn-play" data-mode="play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-play-text">开始演奏</span><kbd class="kbd-on-primary" id="kbd-play">F5</kbd></button>

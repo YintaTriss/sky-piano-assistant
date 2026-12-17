@@ -1272,7 +1272,8 @@
       var p = job.progress;
       var det = !!(p && isFinite(p.total) && p.total > 0);
       var mWork = String(job.stageMessage || msg || '');
-      var separationPending = det && job.stage === 'transcribe' && Number(p.done) === 0 && /正在分离|分离.*准备/.test(mWork);
+      // 转谱/分离阶段进度仍为 0 时统一显示不定量跑马灯（不在 0% 停住）；有可量化进度后再显示百分比
+      var separationPending = det && job.stage === 'transcribe' && Number(p.done) === 0;
       if (det && !separationPending) {
         var ratio = Math.max(0, Math.min(1, p.done / p.total));
         var widthTxt = (ratio * 100).toFixed(1) + '%';
@@ -1288,7 +1289,8 @@
           if (pct.textContent !== pctTxt) pct.textContent = pctTxt;
         }
       } else {
-        if (fill.style.width !== '0%') fill.style.width = '0%';
+        // 必须清掉内联 width，CSS 的 .is-indeterminate .progress-fill { width:42%; animation... } 才能生效
+        if (fill.style.width) fill.style.removeProperty('width');
         track.classList.remove('is-determinate');
         track.classList.add('is-indeterminate');
         track.removeAttribute('aria-valuenow');

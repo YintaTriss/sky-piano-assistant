@@ -458,6 +458,12 @@
               </div>
             </div>
             <div class="pd-footer">
+              <div class="audition-row">
+                <button type="button" class="btn-audition" id="btn-audition" aria-pressed="false" title="按原谱全部音符在本机合成钢琴声试听：不向光遇发送任何按键，不受同键快连保护影响">
+                  <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-audition-text">试听原谱（只听，不弹游戏）</span>
+                </button>
+
+              </div>
               <div class="play-mode-row" id="play-mode-row">
                 <label class="mini-switch" for="opt-background-play" title="后台演奏：不置顶、不切换窗口，直接向光遇窗口发送按键">
                   <input type="checkbox" class="switch-input" id="opt-background-play" aria-label="后台演奏（不切前台）">
@@ -473,12 +479,6 @@
                   <option value="drop">智能合并（漏音严重时推荐）</option>
                   <option value="octave">八度补节奏</option>
                 </select>
-              </div>
-              <div class="audition-row">
-                <button type="button" class="btn-audition" id="btn-audition" aria-pressed="false" title="按原谱全部音符在本机合成钢琴声试听：不向光遇发送任何按键，不受同键快连保护影响">
-                  <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-audition-text">试听原谱（只听，不弹游戏）</span>
-                </button>
-
               </div>
               <div class="progress-wrap" id="progress-wrap" data-state="idle">
                 <div class="progress-label">演奏进度 <span>可拖动到任意位置，点开始从所选位置弹奏</span></div>

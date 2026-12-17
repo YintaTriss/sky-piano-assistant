@@ -1921,10 +1921,10 @@
     if (lh) lh.checked = !!S.longHold; if (pt) pt.checked = !!S.preciseTiming; if (fl) fl.checked = !!S.focusLossPause; if (ov) ov.checked = !!S.overlayEnabled;
     if (sp) sp.value = String(normalizePlaybackSpeed(S.playbackSpeed));
     var locked = isEngineActive((S.player && S.player.state) || 'idle') || !!S.controlBusy;
-    if (lh) lh.disabled = locked; if (pt) pt.disabled = locked; if (fl) fl.disabled = locked; if (sp) sp.disabled = locked; if (ov) ov.disabled = !!S.controlBusy;
+    if (lh) lh.disabled = locked; if (pt) pt.disabled = locked; if (fl) fl.disabled = locked; if (sp) sp.disabled = !!S.controlBusy; if (ov) ov.disabled = !!S.controlBusy;
     var sm = $('play-advanced-summary');
     if (sm) sm.textContent = '长按' + (S.longHold ? '开' : '关') + ' · ' + (S.preciseTiming ? '高精度' : '标准计时') + ' · 失焦保护' + (S.focusLossPause ? '开' : '关') + ' · 悬浮条' + (S.overlayEnabled ? '开' : '关');
-    var sd = $('play-speed-desc'); if (sd) sd.textContent = '当前 ' + normalizePlaybackSpeed(S.playbackSpeed) + '×。只改变自动演奏速度，不改谱面，也不影响“试听原谱”；先停止演奏再调整';
+    var sd = $('play-speed-desc'); if (sd) sd.textContent = '当前 ' + normalizePlaybackSpeed(S.playbackSpeed) + '×。演奏或暂停中均可即时调整并生效，歌曲位置保持连续；只影响游戏演奏节奏，不改谱面，也不影响“试听原谱”';
     var fd = $('focus-loss-desc'); if (fd) fd.textContent = S.backgroundPlay ? '当前后台演奏已开启，此项不会生效；想用失焦自动暂停，请先关闭“后台演奏”。开启后切走光遇会自动暂停并松键，不自动抢焦点，切回后按 F5/F6 继续。' : '默认关闭（保持原有前台焦点守护）。开启后若在演奏中切走光遇，会自动暂停并松开所有按住的键，不自动切回前台；切回游戏后按 F5 或 F6 手动继续';
   }
   async function setPlaybackSetting(patch, okMsg) {
@@ -2290,7 +2290,7 @@
     if (bgInput) bgInput.disabled = locked || !!S.controlBusy;
     if (bgRow) bgRow.classList.toggle('is-locked', locked);
     var guardInput = $('opt-same-key-guard');
-    if (guardInput) guardInput.disabled = locked || !!S.controlBusy;
+    if (guardInput) guardInput.disabled = pState === 'counting' || pState === 'playing' || !!S.controlBusy;
     var delBtnState = $('btn-delete-song'); if (delBtnState) delBtnState.disabled = !!S.controlBusy || (sameSong && engineActive);
     syncAdvancedUI();
     var diagEl = $('play-diagnostics');

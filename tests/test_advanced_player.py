@@ -67,3 +67,21 @@ def test_settings_api_and_busy_lock(tmp_path,monkeypatch):
     assert ctrl.set_player_mode({"overlayEnabled":True})["ok"] is True
     # persisted to config
     cfg=paths.load_config(); assert cfg.get("playbackSpeed")==1.25 and cfg.get("longHold") is True and cfg.get("overlayEnabled") is True
+
+
+def test_live_speed_playing_keeps_position_and_finishes_faster():
+    kb=RecordingKeyboard(); e=PlayerEngine(key_backend=kb,hold_ms=20,countdown_s=0); e.speed=1.0
+    e.play(_song([(0,["Y"]),(700,["U"]),(1400,["J"])])); time.sleep(0.18)
+    p_before=e.status()["positionMs"]; assert e.set_speed_live(1.5) is True
+    p_after=e.status()["positionMs"]; assert p_after>=p_before-5 and p_after<=p_before+180, (p_before,p_after)
+    _wait(e,3); d=e.diagnostics(); assert abs(d["activeSpeed"]-1.5)<1e-9 and d["sentGroups"]==3
+    assert e.status()["state"]=="finished" and e.status()["positionMs"]==1400
+
+
+def test_guard_can_change_while_paused_and_applies_on_resume():
+    kb=RecordingKeyboard(); e=PlayerEngine(key_backend=kb,hold_ms=25,countdown_s=0); e.same_key_mode="off"
+    e.play(_song([(0,["Y"]),(120,["Y"]),(240,["Y"]),(360,["Y"]),(600,["J"])])); time.sleep(0.06); assert e.pause() is True
+    assert e.apply_same_key_guard_while_paused("drop",300.0) is True
+    assert e.resume() is True; _wait(e,3)
+    downs=[k for ts,act,k in kb.snapshot() if act=="down"]; assert downs.count("Y")<4 and "J" in downs
+    assert e.status()["state"]=="finished" and kb.pressed==set()

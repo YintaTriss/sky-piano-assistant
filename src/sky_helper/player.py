@@ -234,6 +234,7 @@ class PlayerEngine:
             self._active_long_hold = bool(getattr(self, "long_hold", False))
             self._active_precise = bool(getattr(self, "precise_timing", False))
             self._use_advanced = bool(self._active_long_hold or abs(self._active_speed - 1.0) > 1e-6)
+            self._base_events = events
             events = self._apply_same_key_guard(events, guard_override=float(getattr(self, "same_key_guard_ms", 300.0) or 0.0) * self._active_speed)
             self._events = events
             self._event_count = len(events)
@@ -499,6 +500,72 @@ class PlayerEngine:
             d['maxHoldSeenMs'] = max(float(d.get('maxHoldSeenMs', 0.0)), float(hold_ms))
             d['maxSimultaneous'] = max(int(d.get('maxSimultaneous', 0)), len(keys))
 
+    def set_speed_live(self, speed: float) -> bool:
+        """演奏/暂停中即时调整倍速（歌曲位置连续，不跳变）。"""
+        try:
+            sp = float(speed)
+        except Exception:
+            return False
+        if not math.isfinite(sp):
+            return False
+        sp = max(0.5, min(1.5, sp))
+        with self._cond:
+            state = self._state
+            if state not in ('counting', 'playing', 'paused'):
+                self.speed = sp; self._active_speed = sp; return False
+            old = float(self._active_speed or 1.0)
+            if abs(sp - old) < 1e-9:
+                return True
+            now = time.monotonic()
+            pos = self._compute_position_locked(now) if state == 'playing' else float(self._frozen_position_ms)
+            self._active_speed = sp; self.speed = sp
+            with self._diag_lock:
+                self._diag['activeSpeed'] = sp
+            if state == 'playing':
+                self._origin = now - pos / (1000.0 * sp)
+                self._paused_total = 0.0; self._paused_at = None
+                self._frozen_position_ms = pos
+            elif state == 'paused':
+                # 暂停中改速：冻结位置保持不变，恢复时由新时间原点重建线程。
+                self._frozen_position_ms = pos
+                self._generation += 1
+                self._paused_restart = True
+            self._cond.notify_all()
+            return True
+
+    def apply_same_key_guard_while_paused(self, mode: str, guard_ms: float = 300.0, speed: float | None = None) -> bool:
+        """仅暂停时生效：按新同键保护策略重建剩余事件，恢复后立即采用；不改写曲谱文件。"""
+        mode = str(mode or 'off').lower()
+        if mode not in ('off', 'drop', 'octave'):
+            return False
+        with self._cond:
+            if self._state != 'paused':
+                return False
+            base_events = list(getattr(self, '_base_events', self._events) or [])
+            sp = float(self._active_speed if speed is None else speed)
+            old_mode = self.same_key_mode
+            self.same_key_mode = mode
+            try:
+                filtered = self._apply_same_key_guard(base_events, guard_override=float(guard_ms) * sp)
+            finally:
+                if mode not in ('off', 'drop', 'octave'):
+                    self.same_key_mode = old_mode
+            self.same_key_guard_ms = float(guard_ms)
+            self._events = filtered
+            self._event_count = len(filtered)
+            self._t0 = float(base_events[0][0]) if base_events else 0.0
+            pos = float(self._frozen_position_ms or 0.0)
+            self._start_index = len(filtered)
+            for i, (tm, _ks) in enumerate(filtered):
+                if (float(tm) - float(self._t0)) >= pos - 0.5:
+                    self._start_index = i; break
+            self._event_index = self._start_index
+            with self._diag_lock:
+                self._diag['plannedGroups'] = len(filtered)
+            self._generation += 1
+            self._paused_restart = True
+            self._cond.notify_all()
+            return True
     def diagnostics(self) -> dict[str, Any]:
         with self._diag_lock:
             d = dict(self._diag)

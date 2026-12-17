@@ -392,8 +392,10 @@ class AppController:
             active_state = str(self.player.status().get("state") or "")
         except Exception:
             active_state = ""
-        if active_state in ("counting", "playing", "paused") and (has_speed or any(k in body for k in ("longHold", "preciseTiming", "focusLossPause"))):
-            return _err("PLAYER_BUSY", "正在演奏中，请先停止后再调整长按模式、高精度计时、失焦保护或演奏倍速")
+        if active_state in ("counting", "playing", "paused") and any(k in body for k in ("longHold", "preciseTiming", "focusLossPause")):
+            return _err("PLAYER_BUSY", "正在演奏中，请先停止后再调整长按模式、高精度计时或失焦保护")
+        if active_state in ("counting", "playing") and has_guard:
+            return _err("PLAYER_BUSY", "演奏进行中，请先按 F6 暂停后再调整同键快连保护")
         updates: dict[str, Any] = {}
         if has_order:
             order = str(body.get("playMode") or "").strip().lower()
@@ -448,6 +450,19 @@ class AppController:
             paths.save_config(cfg)
         except Exception:
             pass
+        if has_speed and active_state in ("counting", "playing", "paused"):
+            fn = getattr(self.player, "set_speed_live", None)
+            if callable(fn):
+                try: fn(float(self._playback_speed))
+                except Exception: pass
+        elif has_speed:
+            try: self.player.speed = float(self._playback_speed)
+            except Exception: pass
+        if "sameKeyGuard" in updates and active_state == "paused":
+            fn2 = getattr(self.player, "apply_same_key_guard_while_paused", None)
+            if callable(fn2):
+                try: fn2(str(self._same_key_guard), 300.0)
+                except Exception: pass
         if "overlayEnabled" in updates and bool(self._overlay_enabled) != overlay_before:
             try:
                 if callable(self._overlay_hook): self._overlay_hook(bool(self._overlay_enabled))
@@ -584,6 +599,42 @@ class AppController:
                 if self._notice and self._notice.get("level") in ("warn", "error"):
                     self._notice = None
             return {"ok": True, "player": self._status_payload(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+
+    def _step_track(self, direction: int) -> dict[str, Any]:
+        """悬浮条/下一首上一首：按全部曲库顺序循环切换并开始播放。"""
+        try:
+            items = self.library.list(scope="all", q="")
+        except Exception as exc:
+            return _err("INTERNAL", "读取曲库失败：%s" % exc)
+        ids: list[str] = []
+        for it in items or []:
+            sid = it.get("id") if isinstance(it, dict) else getattr(it, "id", None)
+            if sid is not None: ids.append(str(sid))
+        if not ids:
+            return _err("NOT_FOUND", "曲库为空，无法切换曲目")
+        try:
+            st = self.player.status()
+        except Exception:
+            st = {}
+        current = st.get("songId") if st.get("songId") is not None else self.selected_id
+        idx = ids.index(str(current)) if current is not None and str(current) in ids else -1
+        target = ids[(idx + (1 if direction >= 0 else -1)) % len(ids)] if idx >= 0 else (ids[0] if direction >= 0 else ids[-1])
+        if st.get("state") in ("counting", "playing", "paused"):
+            try:
+                self.player.stop()
+            except Exception:
+                pass
+            self._stop_focus_guard()
+        res = self.play({"id": target})
+        if isinstance(res, dict) and res.get("ok"):
+            res["trackStep"] = {"direction": "next" if direction >= 0 else "previous", "id": target, "index": ids.index(target), "total": len(ids)}
+        return res
+
+    def next_track(self, body: Any = None) -> dict[str, Any]:
+        return self._step_track(1)
+
+    def previous_track(self, body: Any = None) -> dict[str, Any]:
+        return self._step_track(-1)
 
     def seek(self, body: Any = None) -> dict[str, Any]:
         """拖动游戏演奏进度：支持 playing/paused/counting；不存在活动演奏时返回错误。"""

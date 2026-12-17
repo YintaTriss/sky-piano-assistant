@@ -190,6 +190,12 @@ def make_handler() -> type:
                     return self._json(ctrl.resume())
                 if path == "/api/player/stop":
                     return self._json(ctrl.stop())
+                if path == "/api/player/next":
+                    self._read_json()
+                    return self._json(ctrl.next_track())
+                if path == "/api/player/previous":
+                    self._read_json()
+                    return self._json(ctrl.previous_track())
                 if path == "/api/player/mode":
                     body = self._read_json()
                     if body is None:

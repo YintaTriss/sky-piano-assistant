@@ -472,7 +472,7 @@ def main(argv: list[str] | None = None) -> None:
         nonlocal overlay
         try:
             if enabled and overlay is None and not args.server_only:
-                from .overlay import OverlayBar
+                from .overlay_pro import OverlayBar
                 bar = OverlayBar(url)
                 if bar.start():
                     overlay = bar

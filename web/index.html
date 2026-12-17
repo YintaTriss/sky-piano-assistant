@@ -491,7 +491,7 @@
               </div>
               <div class="play-mode-row play-guard-row" id="play-guard-row">
                 <div class="play-mode-copy"><span class="play-mode-title">同键快连保护 · 300ms</span><span class="play-mode-desc" id="play-guard-desc">关闭（默认）：原谱全部音符照原样发送，不合并、不替换</span></div>
-                <select class="play-guard-select" id="opt-same-key-guard" aria-label="同键快连保护模式" title="游戏对同一琴键约 300ms 内难以再次触发；好的原谱建议关闭，漏音严重时再选智能合并">
+                <select class="play-guard-select" id="opt-same-key-guard" aria-label="同键快连保护模式" title="游戏对同一琴键约 300ms 内难以再次触发；好的原谱建议关闭，漏音严重时再选智能合并。演奏中锁定；暂停或停止时可修改，暂停时修改后恢复立即采用">
                   <option value="off" selected>关闭（原谱，默认）</option>
                   <option value="drop">智能合并（漏音严重时推荐）</option>
                   <option value="octave">八度补节奏</option>
@@ -507,7 +507,7 @@
                 </select>
               </div>
               <div class="play-mode-row play-speed-row" id="play-speed-row">
-                <div class="play-mode-copy"><span class="play-mode-title">演奏倍速</span><span class="play-mode-desc" id="play-speed-desc">1× 原速（默认）。只改变自动演奏速度，不改谱面文件，也不影响“试听原谱”；先停止演奏再调整</span></div>
+                <div class="play-mode-copy"><span class="play-mode-title">演奏倍速</span><span class="play-mode-desc" id="play-speed-desc">1× 原速（默认）。演奏/暂停中均可即时调整并立即生效，保持当前歌曲位置不跳变；只改变自动演奏节奏，不改谱面，也不影响“试听原谱”</span></div>
                 <select class="play-guard-select play-speed-select" id="opt-play-speed" aria-label="演奏倍速" title="只影响发送给游戏的演奏速度，试听原谱不受影响">
                   <option value="0.5">0.5×（慢练）</option><option value="0.75">0.75×</option><option value="1" selected>1× 原速（默认）</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option>
                 </select>

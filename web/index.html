@@ -93,8 +93,8 @@
 
     <div class="side-tip" aria-label="快捷键提示">
       <div class="side-tip-title"><svg class="icon"><use href="#i-sparkles"/></svg>快捷演奏</div>
-      <div class="side-tip-row"><span>开始 / 继续演奏</span><kbd class="kbd" data-hotkey="start">F5</kbd></div>
-      <div class="side-tip-row"><span>暂停 / 继续演奏</span><kbd class="kbd" data-hotkey="pause">F6</kbd></div>
+      <div class="side-tip-row"><span>开始 / 重新演奏</span><kbd class="kbd" data-hotkey="start">F5</kbd></div>
+      <div class="side-tip-row"><span>暂停 / 恢复演奏</span><kbd class="kbd" data-hotkey="pause">F6</kbd></div>
       <div class="side-tip-row"><span>随时停止演奏</span><kbd class="kbd" data-hotkey="stop">F7</kbd></div>
     </div>
 
@@ -427,6 +427,7 @@
                   <h2 class="pd-title" id="detail-title">—</h2>
                 </div>
                 <div class="pd-actions" id="detail-actions">
+                  <button type="button" class="fav-btn btn-edit-song" id="btn-edit-song" title="编辑曲名和作者备注（只修改本机曲库显示，不改写原文件）"><svg class="icon" aria-hidden="true"><use href="#i-feather"/></svg><span>编辑</span></button>
                   <button type="button" class="fav-btn" id="btn-favorite" aria-pressed="false" aria-label="收藏曲目" title="收藏 / 取消收藏"><svg class="icon fav-star" aria-hidden="true"><use href="#i-star"/></svg><span id="btn-favorite-text">收藏</span></button>
                   <button type="button" class="fav-btn btn-delete-song" id="btn-delete-song" hidden title="从“我的曲谱”中删除这份曲谱（不会动内置曲库）"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>删除</span></button>
                 </div>
@@ -493,7 +494,7 @@
                 <div class="play-mode-copy"><span class="play-mode-title">同键快连保护 · 300ms</span><span class="play-mode-desc" id="play-guard-desc">关闭（默认）：原谱全部音符照原样发送，不合并、不替换</span></div>
                 <select class="play-guard-select" id="opt-same-key-guard" aria-label="同键快连保护模式" title="游戏对同一琴键约 300ms 内难以再次触发；好的原谱建议关闭，漏音严重时再选智能合并。演奏中锁定；暂停或停止时可修改，暂停时修改后恢复立即采用">
                   <option value="off" selected>关闭（原谱，默认）</option>
-                  <option value="drop">智能合并（漏音严重时推荐）</option>
+                  <option value="drop">智能合并（连音过多时使用）</option>
                   <option value="octave">八度补节奏</option>
                 </select>
               </div>
@@ -544,7 +545,7 @@
               </div>
               <div class="controls" id="play-controls">
                 <button type="button" class="btn-play" id="btn-play" data-mode="play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-play-text">开始演奏</span><kbd class="kbd-on-primary" id="kbd-play">F5</kbd></button>
-                <button type="button" class="btn-ctl" id="btn-pause" title="暂停演奏"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span><kbd class="kbd-soft" id="kbd-pause">F6</kbd></button>
+                <button type="button" class="btn-ctl" id="btn-pause" title="暂停演奏"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span id="btn-pause-text">暂停</span><kbd class="kbd-soft" id="kbd-pause">F6</kbd></button>
                 <button type="button" class="btn-ctl btn-stop" id="btn-stop" title="停止演奏"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>停止</span><kbd class="kbd-soft" id="kbd-stop">F7</kbd></button>
               </div>
               <p class="play-hint" id="play-hint"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span id="play-hint-text">开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="pause">F6</b> 暂停/继续，按 <b data-hotkey="stop">F7</b> 可随时停止。</span></p>
@@ -624,6 +625,16 @@
   </div>
 </div>
 
+<!-- 编辑曲目信息弹窗 -->
+<div class="meta-modal-backdrop" id="meta-modal" hidden>
+  <div class="meta-modal-card" role="dialog" aria-modal="true" aria-labelledby="meta-modal-title">
+    <h3 id="meta-modal-title">编辑曲目信息</h3>
+    <label class="meta-field"><span>曲名</span><input type="text" id="meta-edit-title" maxlength="80" autocomplete="off" placeholder="给这首谱起个好记的名字"></label>
+    <label class="meta-field"><span>作者</span><input type="text" id="meta-edit-author" maxlength="100" autocomplete="off" placeholder="可留空或填写原作者/演奏者"></label>
+    <p class="meta-edit-note">只修改本机曲库里的曲名与作者显示，便于备注管理；不会改写内置曲谱、音频或原文件，内置曲与我的曲谱都可编辑。</p>
+    <div class="meta-modal-actions"><button type="button" class="meta-btn" id="meta-edit-cancel">取消</button><button type="button" class="meta-btn primary" id="meta-edit-save">保存修改</button></div>
+  </div>
+</div>
 <!-- 全局通知 -->
 <div class="toast-container" id="toast-container" role="region" aria-label="通知" aria-live="polite"></div>
 

@@ -55,6 +55,10 @@ class Library:
         self.builtin_dir: Path = Path(builtin_dir)
         self.user_dir: Path = Path(user_dir)
         self.favorites_path: Path = Path(favorites_path)
+        self.order_path: Path = self.favorites_path.parent / "library-order.json"
+        self.meta_path: Path = self.favorites_path.parent / "library-meta.json"
+        self._orders: dict[str, list[str]] = {"all": [], "mine": [], "favorites": []}
+        self._meta: dict[str, dict[str, str]] = {}
         self._lock = threading.RLock()
         self._builtin_records: dict[str, _Record] = {}
         self._user_records: dict[str, _Record] = {}
@@ -68,6 +72,8 @@ class Library:
         self.user_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:
             self._favorites = self._load_favorites_locked()
+            self._load_orders_locked()
+            self._load_meta_locked()
             self._scan_builtin_locked()
             self._reload_user_locked()
 
@@ -206,11 +212,61 @@ class Library:
             record = self._builtin_records.get(song_id)
         return record
 
+    def _load_meta_locked(self) -> None:
+        try:
+            data = json.loads(self.meta_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, dict):
+                        t = str(v.get("title") or "").strip(); a = str(v.get("author") or "").strip()
+                        if t or a: self._meta[str(k)] = {"title": t, "author": a}
+        except Exception:
+            pass
+
+    def _save_meta_locked(self) -> None:
+        path = self.meta_path; path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(self._meta, ensure_ascii=False, indent=2) + "\n"
+        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(payload); fh.flush(); os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except Exception:
+            try: os.unlink(tmp)
+            except OSError: pass
+            raise
+
+    def set_meta(self, song_id: str, title: str, author: str) -> dict[str, Any]:
+        """保存用户对曲名/作者的本地备注覆盖（不改内置原文件；\"我的曲谱\"也仅改库内显示）。"""
+        t = " ".join(str(title or "").replace("\r", " ").replace("\n", " ").replace("\t", " ").split()).strip()
+        a = " ".join(str(author or "").replace("\r", " ").replace("\n", " ").replace("\t", " ").split()).strip()
+        if not t: raise ValueError("曲名不能为空")
+        if len(t) > 80: raise ValueError("曲名最多 80 个字符")
+        if len(a) > 100: raise ValueError("作者最多 100 个字符")
+        with self._lock:
+            record = self._lookup_locked(song_id)
+            if record is None: raise KeyError(f"未找到曲谱：{song_id}")
+            old = dict(self._meta)
+            self._meta[record.id] = {"title": t, "author": a}
+            try: self._save_meta_locked()
+            except Exception:
+                self._meta = old; raise
+            return self._item_locked(record)
+
+    def _meta_song(self, song: dict[str, Any]) -> dict[str, Any]:
+        ov = self._meta.get(str(song.get("id") or ""))
+        if ov:
+            song = dict(song)
+            if ov.get("title"): song["title"] = ov["title"]
+            if ov.get("author"): song["author"] = ov["author"]
+        return song
+
     def _item_locked(self, record: _Record) -> dict[str, Any]:
+        ov = self._meta.get(record.id) or {}
         return {
             "id": record.id,
-            "title": record.title,
-            "author": record.author,
+            "title": ov.get("title") or record.title,
+            "author": ov.get("author") or record.author,
             "transcribedBy": record.transcribed_by,
             "bpm": record.bpm,
             "pitchLevel": record.pitch_level,
@@ -220,6 +276,50 @@ class Library:
             "favorite": record.id in self._favorites,
             "addedAt": record.added_at,
         }
+
+    def _load_orders_locked(self) -> None:
+        try:
+            data = json.loads(self.order_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for sc in ("all", "mine", "favorites"):
+                    vals = data.get(sc)
+                    if isinstance(vals, list):
+                        seen = set(); cleaned = []
+                        for v in vals:
+                            sv = str(v)
+                            if sv not in seen:
+                                seen.add(sv); cleaned.append(sv)
+                        self._orders[sc] = cleaned
+        except Exception:
+            pass
+
+    def _save_orders_locked(self) -> None:
+        path = self.order_path; path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(self._orders, ensure_ascii=False, indent=2) + "\n"
+        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(payload); fh.flush(); os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except Exception:
+            try: os.unlink(tmp)
+            except OSError: pass
+            raise
+
+    def set_order(self, scope: str, ids: list[Any]) -> list[dict[str, Any]]:
+        """保存某一视图(全部/我的曲谱/收藏)的拖动排序；未知 id 忽略，未出现的现有曲目按默认顺序追加。"""
+        sc = str(scope or "all").strip().lower()
+        if sc not in _VALID_SCOPES:
+            raise ValueError("scope 只能是 all、mine 或 favorites")
+        clean: list[str] = []; seen = set()
+        for x in ids or []:
+            s = str(x)
+            if s not in seen:
+                seen.add(s); clean.append(s)
+        with self._lock:
+            self._orders[sc] = clean
+            self._save_orders_locked()
+            return self.list(sc, "")
 
     def list(self, scope: str = "all", q: str = "") -> list[dict[str, Any]]:
         """返回曲谱条目列表。mine 在前按 addedAt 降序，builtin 按 title.casefold()。"""
@@ -255,6 +355,11 @@ class Library:
                     )
 
                 ordered = [r for r in ordered if _matches(r)]
+            saved = self._orders.get(scope_norm) or []
+            if saved:
+                pos = {rid: i for i, rid in enumerate(saved)}
+                base_pos = {r.id: i for i, r in enumerate(ordered)}
+                ordered = sorted(ordered, key=lambda r: (pos.get(r.id, len(saved) + base_pos[r.id]), base_pos[r.id]))
             return [self._item_locked(r) for r in ordered]
 
     def counts(self) -> dict[str, int]:
@@ -299,7 +404,7 @@ class Library:
                 except OSError:
                     unchanged = False
                 if unchanged:
-                    return self._copy_song(cached_song)
+                    return self._meta_song(self._copy_song(cached_song))
             sheet = parse_sheet(record.path)
             events: list[tuple[int, list[str]]] = [
                 (int(time_ms), [KEY_CHARS[index] for index in key_indices])
@@ -319,7 +424,7 @@ class Library:
                 "path": record.path,
             }
             self._player_cache[record.id] = (record.path, record.mtime_ns, record.size, song)
-            return self._copy_song(song)
+            return self._meta_song(self._copy_song(song))
 
     @staticmethod
     def _copy_song(song: dict[str, Any]) -> dict[str, Any]:

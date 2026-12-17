@@ -174,6 +174,39 @@ class AppController:
         counts = self._counts()
         return {"ok": True, "total": len(items), "counts": counts, "items": items}
 
+    def update_library_meta(self, body: Any = None) -> dict[str, Any]:
+        """修改曲库里的曲名/作者备注（本地覆盖，不改内置文件/音频）。"""
+        body = body if isinstance(body, dict) else {}
+        sid = body.get("id")
+        if not isinstance(sid, str) or not sid:
+            return _err("BAD_REQUEST", "缺少曲谱 id")
+        try:
+            item = self.library.set_meta(sid, body.get("title"), body.get("author"))
+        except KeyError:
+            return _err("NOT_FOUND", "这首曲谱已不在曲库中")
+        except ValueError as exc:
+            return _err("BAD_REQUEST", str(exc))
+        except Exception as exc:
+            return _err("INTERNAL", "保存曲目信息失败：%s" % exc)
+        return {"ok": True, "item": item}
+
+    def reorder_library(self, body: Any = None) -> dict[str, Any]:
+        """保存当前视图的拖动顺序（scope=all/mine/favorites；ids 为完整列表顺序，未知 id 忽略）并返回新列表。"""
+        body = body if isinstance(body, dict) else {}
+        scope = str(body.get("scope") or "all").strip().lower()
+        ids = body.get("ids")
+        if scope not in ("all", "mine", "favorites"):
+            return _err("BAD_REQUEST", "scope 只能是 all、mine 或 favorites")
+        if not isinstance(ids, list):
+            return _err("BAD_REQUEST", "ids 应为曲谱 id 数组")
+        try:
+            items = self.library.set_order(scope, ids)
+        except ValueError as exc:
+            return _err("BAD_REQUEST", str(exc))
+        except Exception as exc:
+            return _err("INTERNAL", "保存曲库顺序失败：%s" % exc)
+        return {"ok": True, "scope": scope, "items": items, "counts": self._counts()}
+
     def favorite(self, body: Any) -> dict[str, Any]:
         if not isinstance(body, dict):
             return _err("BAD_REQUEST", "请求格式不正确")
@@ -688,8 +721,17 @@ class AppController:
             return bool(ok), self._hotkey_error
 
     def _on_hotkey_start(self) -> None:
+        """F5：始终从头开始/重新演奏当前曲目（暂停中也重新开始，恢复由 F6 负责）。"""
         try:
-            res = self.play({})
+            try:
+                st = str(self.player.status().get("state") or "")
+            except Exception:
+                st = ""
+            if st in ("counting", "playing", "paused"):
+                try: self.player.stop()
+                except Exception: pass
+                self._stop_focus_guard()
+            res = self.play({"startMs": 0})
             if not res.get("ok"):
                 self._set_notice(str((res.get("error") or {}).get("message") or "无法开始演奏"), "warn")
         except Exception as exc:

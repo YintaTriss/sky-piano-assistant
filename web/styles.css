@@ -1230,3 +1230,28 @@ code { font-family: var(--font-mono); }
 .player-card.has-detail::-webkit-scrollbar-thumb { background: rgba(100, 125, 180, .32); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
 .player-card.has-detail .player-detail { flex: none; min-height: 0; }
 .player-card.has-detail .pd-scroll { flex: none; min-height: auto; overflow: visible; }
+
+/* 曲库拖动排序与锁定设置灰显 */
+.song-item[draggable="true"] { cursor: grab; }
+.song-item.is-dragging { opacity: .42; background: rgba(90, 124, 255, .10) !important; border-color: rgba(90, 124, 255, .30) !important; cursor: grabbing; }
+.song-item.is-selected { cursor: grab; }
+.play-mode-row.is-locked .play-mode-title, .play-mode-row.is-locked .play-mode-desc, .play-mode-row.is-locked .play-opt-note { color: #9aa6bd !important; }
+.play-mode-row.is-locked .play-guard-select, .play-mode-row.is-locked .mini-switch { filter: grayscale(1); }
+#play-guard-row.is-locked { background: rgba(130, 145, 175, .08); border-color: rgba(130, 145, 175, .15); }
+
+/* 曲目信息编辑弹窗 */
+.meta-modal-backdrop { position: fixed; inset: 0; z-index: 9500; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(10, 18, 42, .42); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.meta-modal-backdrop[hidden] { display: none; }
+.meta-modal-card { width: min(430px, 92vw); padding: 22px 24px 18px; border-radius: 22px; background: #fff; box-shadow: 0 30px 70px -18px rgba(26, 38, 95, .48), 0 0 0 1px rgba(90, 124, 255, .12); animation: fadeIn .18s ease both; }
+.meta-modal-card h3 { margin: 0 0 15px; font-size: 18px; font-weight: 800; color: #223363; letter-spacing: .2px; }
+.meta-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 11.5px; font-weight: 800; color: #536796; }
+.meta-field input { width: 100%; height: 40px; padding: 0 12px; border: 1.5px solid rgba(90, 124, 255, .24); border-radius: 12px; background: #f6f9ff; color: #1d2c55; font: inherit; font-size: 13px; font-weight: 600; outline: none; transition: border-color .18s, box-shadow .18s, background .18s; }
+.meta-field input:focus { border-color: #6f90ff; background: #fff; box-shadow: 0 0 0 3px rgba(90, 124, 255, .13); }
+.meta-edit-note { margin: 2px 0 15px; font-size: 10.8px; line-height: 1.6; color: #7c8cab; }
+.meta-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.meta-btn { height: 36px; padding: 0 16px; border-radius: 11px; border: 1px solid rgba(90, 124, 255, .22); background: #f7f9ff; color: #506594; font-size: 12px; font-weight: 800; cursor: pointer; transition: background .18s, border-color .18s, box-shadow .18s, transform .18s; }
+.meta-btn:hover:not(:disabled) { background: #fff; border-color: rgba(90, 124, 255, .46); transform: translateY(-1px); }
+.meta-btn.primary { color: #fff; border-color: transparent; background: linear-gradient(120deg, #39b7ff, #627fff 55%, #8a6cff); box-shadow: 0 8px 16px -9px rgba(80, 110, 255, .75); }
+.meta-btn:disabled { opacity: .55; cursor: default; }
+.btn-edit-song:hover:not(:disabled) { border-color: rgba(90, 124, 255, .46); background: #f5f8ff; color: #3d56b8; }
+.btn-edit-song:hover:not(:disabled) .icon { color: #5b78e8; }

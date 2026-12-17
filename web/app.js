@@ -97,6 +97,8 @@
     backgroundPlay: true,
     sameKeyGuard: 'off',
     playMode: 'once',
+    libDragId: null,
+    libDragMoved: false,
     longHold: false,
     preciseTiming: false,
     focusLossPause: false,
@@ -1627,7 +1629,7 @@
     var favHtml = song.favorite
       ? '<span class="song-star is-fav" title="已收藏" aria-label="已收藏">' + icon('star') + '</span>'
       : '<span class="song-star" title="未收藏" aria-hidden="true">' + icon('star') + '</span>';
-    return '<button type="button" class="song-item' + (selected ? ' is-selected' : '') + '" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" data-song-id="' + esc(song.id) + '" title="' + esc((song.title || '未命名曲谱') + ' · ' + author) + '">' +
+    return '<button type="button" draggable="true" class="song-item' + (selected ? ' is-selected' : '') + '" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" data-song-id="' + esc(song.id) + '" title="' + esc((song.title || '未命名曲谱') + ' · ' + author) + '">' +
       '<span class="song-cover tone-' + tone + '" aria-hidden="true">' + icon('music') + '<span class="eq"><i></i><i></i><i></i></span></span>' +
       '<span class="song-main"><span class="song-title">' + esc(song.title || '未命名曲谱') + '</span>' +
       '<span class="song-sub"><span class="sub-author">' + esc(author) + '</span><span class="dot">·</span><span class="sub-dur">' + esc(subDur) + '</span></span></span>' +
@@ -1710,6 +1712,40 @@
     }
   }
 
+  async function persistLibraryOrder(ids) {
+    var scope = S.library.scope;
+    try {
+      var data = await request('/api/library/order', { method: 'POST', json: { scope: scope, ids: ids }, timeout: 12000 });
+      if (!data.ok) throw apiError(data, '保存曲目顺序失败');
+      if (data.counts) updateCounts(data.counts);
+    } catch (err) {
+      toast('保存曲目顺序失败：' + (err && err.message ? err.message : err), 'error');
+      refreshLibrary({ preserveScroll: true });
+    }
+  }
+  function openEditMeta() {
+    var song = getSelectedSong(); if (!song) { toast('请先选择一首曲谱', 'warn'); return; }
+    var m = $('meta-modal'), ti = $('meta-edit-title'), au = $('meta-edit-author'); if (!m || !ti || !au) return;
+    ti.value = song.title || ''; au.value = song.author || ''; m.hidden = false; S.editMetaOpen = true;
+    setTimeout(function () { try { ti.focus(); ti.select(); } catch (e) {} }, 30);
+  }
+  function closeEditMeta() { var m = $('meta-modal'); if (m) m.hidden = true; S.editMetaOpen = false; }
+  async function saveEditMeta() {
+    var id = S.selectedId; if (id === null || id === undefined) return;
+    var ti = $('meta-edit-title'), au = $('meta-edit-author'); if (!ti || !au) return;
+    var title = ti.value.trim(), author = au.value.trim(); if (!title) { toast('曲名不能为空', 'warn'); ti.focus(); return; }
+    var btn = $('meta-edit-save'); if (btn) btn.disabled = true;
+    try {
+      var data = await request('/api/library/meta', { method: 'POST', json: { id: String(id), title: title, author: author }, timeout: 15000 });
+      if (!data.ok) throw apiError(data, '保存曲目信息失败');
+      var item = data.item || { title: title, author: author };
+      var song = S.songCache.get(String(id)); if (song) { song.title = item.title || title; song.author = item.author || ''; }
+      for (var i = 0; i < S.library.items.length; i++) { if (String(S.library.items[i].id) === String(id)) { S.library.items[i].title = item.title || title; S.library.items[i].author = item.author || ''; } }
+      closeEditMeta(); S.lastDetailId = null; syncPlayerCard(); renderLibraryList({ preserveScroll: true }); highlightSelectedSong(); updatePlayingHighlight(); queuePlayerRefresh(0);
+      toast('已保存曲名与作者备注', 'success', { ttl: 2400 });
+    } catch (err) { toast('保存失败：' + (err && err.message ? err.message : err), 'error'); }
+    finally { if (btn) btn.disabled = false; }
+  }
   async function selectSong(id, opts) {
     opts = opts || {};
     id = String(id);
@@ -1804,6 +1840,7 @@
   }
 
   function onLibraryListClick(e) {
+    if (S.libDragMoved) { S.libDragMoved = false; return; }
     var target = e.target;
     if (!target || !target.closest) return;
     var actionEl = target.closest('[data-list-action]');
@@ -2272,21 +2309,35 @@
 
     var btnPlay = $('btn-play'), btnPause = $('btn-pause'), btnStop = $('btn-stop');
     var mode = 'play', label = '开始演奏', playDisabled = false;
-    if (pState === 'paused') { mode = 'resume'; label = '继续演奏'; playDisabled = !(p.songId || S.selectedId); }
-    else if (pState === 'counting' || pState === 'playing') { mode = 'play'; label = '开始演奏'; playDisabled = true; }
+    var hasSong = !!(S.selectedId || (p && p.songId));
+    if (pState === 'paused') { mode = 'restart'; label = '重新演奏'; playDisabled = !hasSong; }
+    else if (pState === 'counting' || pState === 'playing') { mode = 'restart'; label = '重新演奏'; playDisabled = false; }
+    else if (pState === 'finished') { mode = 'restart'; label = '重新演奏'; playDisabled = !hasSong; }
     else { playDisabled = !S.selectedId; }
     if (btnPlay) {
       btnPlay.dataset.mode = mode;
       btnPlay.disabled = playDisabled || !!S.controlBusy;
-      btnPlay.classList.toggle('is-continue', mode === 'resume');
-      btnPlay.title = playDisabled ? '正在演奏中，按 ' + S.hotkeys.stop + ' 可随时停止' : (mode === 'resume' ? '继续演奏（' + S.hotkeys.start + '）' : '开始演奏（' + S.hotkeys.start + '）');
+      btnPlay.classList.remove('is-continue');
+      btnPlay.title = playDisabled ? '请先在曲库中选择一首曲谱' : (mode === 'restart' ? '从头重新演奏（' + S.hotkeys.start + '）；暂停中按 ' + S.hotkeys.pause + ' 可恢复' : '开始演奏（' + S.hotkeys.start + '）');
     }
     setText('btn-play-text', label);
-    if (btnPause) btnPause.disabled = (pState !== 'playing') || !!S.controlBusy;
+    if (btnPause) {
+      var canPause = (pState === 'playing' || pState === 'paused');
+      btnPause.disabled = !canPause || !!S.controlBusy;
+      setText('btn-pause-text', pState === 'paused' ? '恢复' : '暂停');
+      btnPause.title = pState === 'paused' ? '恢复演奏（' + S.hotkeys.pause + '）' : '暂停演奏（' + S.hotkeys.pause + '）';
+      var pauseUse = qs('use', btnPause); if (pauseUse) { var wantP = pState === 'paused' ? '#i-play' : '#i-pause'; if (pauseUse.getAttribute('href') !== wantP) pauseUse.setAttribute('href', wantP); }
+    }
     if (btnStop) btnStop.disabled = !engineActive || !!S.controlBusy;
     var bgInput = $('opt-background-play');
     var bgRow = $('play-mode-row');
     var locked = isEngineActive(pState);
+    var guardLocked = (pState === 'counting' || pState === 'playing');
+    var guardRow = $('play-guard-row'); if (guardRow) guardRow.classList.toggle('is-locked', guardLocked || !!S.controlBusy);
+    var orderRow = $('play-order-row'); if (orderRow) orderRow.classList.toggle('is-locked', !!S.controlBusy);
+    var speedRow = $('play-speed-row'); if (speedRow) speedRow.classList.toggle('is-locked', !!S.controlBusy);
+    ['play-long-hold-row','play-precise-row','play-focus-loss-row'].forEach(function (rid) { var r = $(rid); if (r) r.classList.toggle('is-locked', locked || !!S.controlBusy); });
+    var overlayRow = $('play-overlay-row'); if (overlayRow) overlayRow.classList.toggle('is-locked', !!S.controlBusy);
     if (bgInput) bgInput.disabled = locked || !!S.controlBusy;
     if (bgRow) bgRow.classList.toggle('is-locked', locked);
     var guardInput = $('opt-same-key-guard');
@@ -2533,16 +2584,23 @@
     return false;
   }
 
+  async function restartPlayback(id) {
+    S.controlBusy = true; updatePlayerDisplay();
+    try {
+      try { await request('/api/player/stop', { method: 'POST', json: {}, timeout: 10000 }); } catch (e0) {}
+      S.playStartMs = 0; S.playingAfterScrub = false; S.playDragging = false;
+      await startPlaying(id, 0);
+    } catch (err) { toast('重新演奏失败：' + (err && err.message ? err.message : err), 'error'); }
+    finally { S.controlBusy = false; updatePlayerDisplay(); }
+  }
   async function triggerPlay() {
     if (S.controlBusy) return;
     if (S.audition) stopAudition(true, false);
     var p = S.player;
-    if (p.state === 'paused') { await resumePlayback(); return; }
-    var id = (S.selectedId !== null && S.selectedId !== undefined && S.selectedId !== '') ? String(S.selectedId) : null;
-    if (p.state === 'counting' || p.state === 'playing') {
-      /* F5 兜底：仍请求 /api/play，后端返回 ALREADY_PLAYING 时静默忽略 */
-      await startPlaying(id);
-      return;
+    var id = (S.selectedId !== null && S.selectedId !== undefined && S.selectedId !== '') ? String(S.selectedId) : (p.songId || null);
+    if (p.state === 'paused' || p.state === 'counting' || p.state === 'playing') {
+      if (!id) { toast('还没有选择曲目，请先在曲库中点选一首。', 'warn'); return; }
+      await restartPlayback(id); return;
     }
     if (!id) {
       if (S.view === 'transcribe') toast('还没有选择曲目：先到「曲库 · 演奏」里挑一首，再按 ' + S.hotkeys.start + ' 开始吧。', 'warn');
@@ -2889,8 +2947,42 @@
     var searchClear = $('library-search-clear');
     if (searchClear) searchClear.addEventListener('click', onSearchClear);
     var list = $('library-list');
-    if (list) list.addEventListener('click', onLibraryListClick);
+    if (list) {
+      list.addEventListener('click', onLibraryListClick);
+      var dragId = null, dragMoved = false;
+      list.addEventListener('dragstart', function (e) {
+        if (S.library.q) { e.preventDefault(); return; }
+        var it = e.target && e.target.closest ? e.target.closest('.song-item') : null; if (!it) return;
+        dragId = it.dataset.songId; dragMoved = false; S.libDragMoved = false; S.libDragId = dragId;
+        it.classList.add('is-dragging');
+        try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); } catch (err) {}
+      });
+      list.addEventListener('dragover', function (e) {
+        if (!dragId) return; e.preventDefault(); try { e.dataTransfer.dropEffect = 'move'; } catch (err) {}
+        var it = e.target && e.target.closest ? e.target.closest('.song-item') : null; if (!it || it.dataset.songId === dragId) return;
+        var dragging = qs('.song-item.is-dragging', list); if (!dragging) return;
+        var r = it.getBoundingClientRect(); var after = e.clientY > r.top + r.height / 2; var next = after ? it.nextSibling : it;
+        if (next === dragging || it === dragging) return;
+        list.insertBefore(dragging, next); dragMoved = true; S.libDragMoved = true;
+      });
+      list.addEventListener('drop', function (e) { if (dragId) { e.preventDefault(); } });
+      list.addEventListener('dragend', function (e) {
+        var it = e.target && e.target.closest ? e.target.closest('.song-item') : null; if (it) it.classList.remove('is-dragging');
+        var id = dragId; dragId = null; S.libDragId = null; if (!id || !dragMoved) { S.libDragMoved = false; return; }
+        dragMoved = false;
+        var ids = qsa('.song-item', list).map(function (x) { return x.dataset.songId; });
+        var byId = {}; for (var i = 0; i < S.library.items.length; i++) byId[String(S.library.items[i].id)] = S.library.items[i];
+        S.library.items = ids.map(function (x) { return byId[x]; }).filter(Boolean);
+        persistLibraryOrder(ids);
+        setTimeout(function () { S.libDragMoved = false; }, 120);
+      });
+    }
 
+    var editBtn = $('btn-edit-song'); if (editBtn) editBtn.addEventListener('click', openEditMeta);
+    var metaCancel = $('meta-edit-cancel'); if (metaCancel) metaCancel.addEventListener('click', closeEditMeta);
+    var metaSave = $('meta-edit-save'); if (metaSave) metaSave.addEventListener('click', saveEditMeta);
+    var metaModal = $('meta-modal'); if (metaModal) metaModal.addEventListener('click', function (e) { if (e.target === metaModal) closeEditMeta(); });
+    var metaInputs = [$('meta-edit-title'), $('meta-edit-author')]; metaInputs.forEach(function (inp) { if (inp) inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); saveEditMeta(); } else if (e.key === 'Escape') { e.preventDefault(); closeEditMeta(); } }); });
     var fav = $('btn-favorite');
     if (fav) fav.addEventListener('click', toggleFavorite);
     var delSongBtn = $('btn-delete-song');
@@ -2925,7 +3017,7 @@
     var btnPlay = $('btn-play');
     if (btnPlay) btnPlay.addEventListener('click', function () { triggerPlay(); });
     var btnPause = $('btn-pause');
-    if (btnPause) btnPause.addEventListener('click', function () { pausePlayback(); });
+    if (btnPause) btnPause.addEventListener('click', function () { var st = S.player && S.player.state; if (st === 'paused') resumePlayback(); else if (st === 'playing') pausePlayback(); });
     var btnStop = $('btn-stop');
     if (btnStop) btnStop.addEventListener('click', function () { stopPlayback(); });
     var emptyAction = $('btn-empty-action');

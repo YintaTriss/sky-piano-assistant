@@ -208,6 +208,8 @@ def make_handler() -> type:
                     "/api/play": ctrl.play,
                     "/api/preview": ctrl.preview_song,
                     "/api/library/delete": ctrl.delete_song,
+                    "/api/library/order": ctrl.reorder_library,
+                    "/api/library/meta": ctrl.update_library_meta,
                     "/api/open": ctrl.open_path,
                     "/api/player/seek": ctrl.seek,
                 }

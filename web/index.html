@@ -18,6 +18,7 @@
   <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.1l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.62 6.7 19.42l1.01-5.9L3.42 9.33l5.93-.86z" fill="var(--star-fill, none)"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.4 4.4L19 6.8"/></symbol>
   <symbol id="i-check-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16 9.5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.8 7l.9 12.5h8.6L17.2 7M10 10.5v5.5M14 10.5v5.5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
   <symbol id="i-x-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
@@ -412,8 +413,10 @@
                   <div class="pd-badges"><span class="badge badge-source" id="detail-source" data-source="builtin">内置曲库</span><span class="badge badge-mine-flag" id="detail-mine-flag" hidden><svg class="icon"><use href="#i-sparkles"/></svg>我扒的谱</span></div>
                   <h2 class="pd-title" id="detail-title">—</h2>
                 </div>
-                <button type="button" class="fav-btn" id="btn-favorite" aria-pressed="false" aria-label="收藏曲目" title="收藏 / 取消收藏"><svg class="icon fav-star" aria-hidden="true"><use href="#i-star"/></svg><span id="btn-favorite-text">收藏</span></button>
-                <button type="button" class="btn-delete-song" id="btn-delete-song" hidden title="从“我的曲谱”中删除这份曲谱（不会动内置曲库）">删除</button>
+                <div class="pd-actions" id="detail-actions">
+                  <button type="button" class="fav-btn" id="btn-favorite" aria-pressed="false" aria-label="收藏曲目" title="收藏 / 取消收藏"><svg class="icon fav-star" aria-hidden="true"><use href="#i-star"/></svg><span id="btn-favorite-text">收藏</span></button>
+                  <button type="button" class="fav-btn btn-delete-song" id="btn-delete-song" hidden title="从“我的曲谱”中删除这份曲谱（不会动内置曲库）"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>删除</span></button>
+                </div>
               </div>
               <div class="pd-byline">
                 <span class="byline-item"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span class="byline-label">作者</span><span class="byline-value" id="detail-author">—</span></span>

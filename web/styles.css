@@ -1160,9 +1160,13 @@ code { font-family: var(--font-mono); }
 .audition-time { flex: none; min-width: 30px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: #60739c; font-variant-numeric: tabular-nums; text-align: center; }
 
 /* 删除我的曲谱 */
-.btn-delete-song { flex: none; margin-left: 6px; padding: 5px 10px; border-radius: 9px; border: 1px solid rgba(255, 107, 138, .32); background: rgba(255, 107, 138, .07); color: #c44762; font-size: 10.5px; font-weight: 800; cursor: pointer; transition: background .18s, opacity .18s; }
-.btn-delete-song:hover:not(:disabled) { background: rgba(255, 107, 138, .16); }
-.btn-delete-song:disabled { opacity: .45; cursor: default; }
+/* 收藏 / 删除：同一套尺寸、圆角与阴影，并排对称 */
+.pd-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.btn-delete-song { color: #5a6b91; }
+.btn-delete-song .icon { color: #8394b4; }
+.btn-delete-song:hover:not(:disabled) { border-color: rgba(213, 97, 120, .42); background: #fff7f9; color: #b74a63; }
+.btn-delete-song:hover:not(:disabled) .icon { color: #c7556f; }
+.btn-delete-song:disabled { opacity: .5; transform: none; }
 
 /* 人声优先编曲风格选择 */
 .option-select-card { cursor: default; }

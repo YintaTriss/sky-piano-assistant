@@ -1,0 +1,21 @@
+# Sky弹琴助手 运行依赖
+muscriptor2sky>=1.6.1
+muscriptor2sky-skill>=1.1.1
+yt-dlp>=2024.1.1
+imageio-ffmpeg>=0.4.9
+Pillow>=9.0
+keyboard>=0.13.5
+pyautogui>=0.9.54
+psutil>=5.9.0
+pywin32>=306
+pywebview>=5.0
+
+# 本地转谱引擎（Basic Pitch ONNX；模型在 assets/models/basic_pitch/nmp.onnx，Apache-2.0）
+onnxruntime>=1.20
+numpy>=1.26
+scipy>=1.11
+pretty-midi>=0.2.10
+
+# 人声优先编曲（本机音源分离；hf 相关依赖按需）
+demucs>=4.1.0
+torch>=2.0

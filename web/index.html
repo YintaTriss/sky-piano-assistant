@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Sky弹琴助手：把喜欢的音乐扒成光遇 15 键琴谱，并让电脑替你弹给光遇听。">
+  <title>Sky弹琴助手 · 扒谱与自动演奏</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<!-- 内联 SVG 图标库（离线、无外部资源） -->
+<svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7.2 4.9v14.2a.7.7 0 0 0 1.06.6l11.5-7.1a.7.7 0 0 0 0-1.2L8.26 4.3a.7.7 0 0 0-1.06.6z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.6" width="4.2" height="14.8" rx="1.5"/><rect x="13.8" y="4.6" width="4.2" height="14.8" rx="1.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.8"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.1l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.62 6.7 19.42l1.01-5.9L3.42 9.33l5.93-.86z" fill="var(--star-fill, none)"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.4 4.4L19 6.8"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16 9.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-x-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.2l6 6 6-6"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 6l6 6-6 6"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h14.5M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20.2 20.2l-3.7-3.7"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.2 13.3a4.6 4.6 0 0 0 6.6.4l2.9-2.9a4.6 4.6 0 0 0-6.5-6.5l-1.7 1.6"/><path d="M13.8 10.7a4.6 4.6 0 0 0-6.6-.4l-2.9 2.9a4.6 4.6 0 0 0 6.5 6.5l1.7-1.6"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 17.8V6.2l10.6-2v11.4"/><circle cx="6.4" cy="17.9" r="2.8"/><circle cx="17" cy="15.7" r="2.8"/></symbol>
+  <symbol id="i-file-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.6H6.6a2 2 0 0 0-2 2v14.8a2 2 0 0 0 2 2h10.8a2 2 0 0 0 2-2V8z"/><path d="M14 2.6V8h5.4"/><path d="M9.4 17.4v-4.8l4.8-1v4.4"/><circle cx="8" cy="17.5" r="1.5"/><circle cx="12.8" cy="16.1" r="1.5"/></symbol>
+  <symbol id="i-file-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.6H6.6a2 2 0 0 0-2 2v14.8a2 2 0 0 0 2 2h10.8a2 2 0 0 0 2-2V8z"/><path d="M14 2.6V8h5.4"/><path d="M8.2 12.6h7.6M8.2 16.2h5.2"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5.5" width="19" height="13" rx="3"/><path d="M8 14.6h8"/><g fill="currentColor" stroke="none"><circle cx="6.8" cy="10" r="1"/><circle cx="10.3" cy="10" r="1"/><circle cx="13.8" cy="10" r="1"/><circle cx="17.2" cy="10" r="1"/></g></symbol>
+  <symbol id="i-piano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.6"/><path d="M8.4 5v8.2M12 5v8.2M15.6 5v8.2"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="18" height="17" rx="3"/><circle cx="8.4" cy="8.8" r="1.6"/><path d="M20.5 15.2l-4.7-4.5a1.4 1.4 0 0 0-2 0L4.3 19.8"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9.6 4l-1.8 16M16.2 4l-1.8 16M4.8 9h15M4 15h15"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24" fill="currentColor"><path d="M11 3.5l1.9 5.1 5.1 1.9-5.1 1.9L11 17.5l-1.9-5.1L4 10.5l5.1-1.9z"/><path d="M18.5 14.5l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z" opacity=".85"/></symbol>
+  <symbol id="i-cloud-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.6a4.5 4.5 0 0 1-.9-8.9 6 6 0 0 1 11.6-1.1A4.2 4.2 0 0 1 17.5 18.6"/><path d="M12 20.6v-8.8M8.6 15.2L12 11.8l3.4 3.4"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M4.5 19.5h15"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.2 18.5a4.3 4.3 0 0 1-.8-8.5 6 6 0 0 1 11.6-1.1A4.2 4.2 0 0 1 17.4 18.5z"/></symbol>
+  <symbol id="i-cloud-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 18.2a4.2 4.2 0 0 1-.9-8.2 6 6 0 0 1 9.8-3.4"/><path d="M9.3 6.2A6 6 0 0 1 18 9.2a4.2 4.2 0 0 1 3.6 4.2 4.1 4.1 0 0 1-2.4 3.7"/><path d="M3.5 3.5l17 17M8.5 18.2h9"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.2A2.2 2.2 0 0 1 5.2 5h3.6l2.2 2.6h7.8A2.2 2.2 0 0 1 21 9.8v7.4a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 17.2z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 18.6V6.8a1.8 1.8 0 0 1 1.8-1.8h3.2l2 2.4h7.1a1.8 1.8 0 0 1 1.8 1.8V11"/><path d="M3.5 18.6l2.4-6.1a1.8 1.8 0 0 1 1.7-1.1h12a1.2 1.2 0 0 1 1.1 1.6l-2.1 5.6a1.8 1.8 0 0 1-1.7 1.1H4.8a1.3 1.3 0 0 1-1.3-1.1z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.4"/><path d="M5.5 15.5h-.6a1.9 1.9 0 0 1-1.9-1.9V4.9A1.9 1.9 0 0 1 4.9 3h8.7a1.9 1.9 0 0 1 1.9 1.9v.6"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4.5h5.5V10M19.5 4.5L11 13"/><path d="M18 14v4.6a1.9 1.9 0 0 1-1.9 1.9H5.4a1.9 1.9 0 0 1-1.9-1.9V7.9A1.9 1.9 0 0 1 5.4 6H10"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2"/><circle cx="12" cy="7.8" r="1.15" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.2V12l3.2 2"/></symbol>
+  <symbol id="i-alert-triangle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.28 4.2L2.6 17.5A2 2 0 0 0 4.34 20.5h15.32a2 2 0 0 0 1.74-3L13.72 4.2a2 2 0 0 0-3.44 0z"/><path d="M12 9.5v4.2"/><circle cx="12" cy="16.8" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-alert-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.4v5.4"/><circle cx="12" cy="16.5" r="1.05" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21.2s7.4-3.6 7.4-9.5V5.6L12 2.8 4.6 5.6v6.1c0 5.9 7.4 9.5 7.4 9.5z"/><path d="M9 11.8l2.2 2.2 4-4.1"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17.5 7H20M4 17h2.5M11 17h9"/><circle cx="15.2" cy="7" r="2.2"/><circle cx="8.8" cy="17" r="2.2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.8"/><path d="M4.8 20.2a7.2 7.2 0 0 1 14.4 0"/></symbol>
+  <symbol id="i-feather" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 20.5h8"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7.5 18.5l-4 1 1-4z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4.2v4.6h4.6"/></symbol>
+  <symbol id="i-lightbulb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 18h5.6M10.2 21h3.6"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.62.5 1.12 1.3 1.3 2.2h4.6c.18-.9.68-1.7 1.3-2.2A6 6 0 0 0 12 3z"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5l5 5.5-5 5.5M11.5 18h8"/></symbol>
+</svg>
+<div class="app" id="app">
+  <!-- ============ 左侧导航 ============ -->
+  <aside class="sidebar" aria-label="主导航">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="brand-glyph">
+          <path d="M9.2 17.6V7.4l8.6-1.9v9.6" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="6.8" cy="17.8" r="2.4" fill="#fff"/>
+          <circle cx="15.4" cy="15.6" r="2.4" fill="#fff"/>
+          <path d="M18.2 3.8l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z" fill="#ffe1b8"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-name">Sky弹琴助手</div>
+        <div class="brand-sub"><span>扒谱 · 转谱 · 自动演奏</span><span>把喜欢的歌，弹给光遇听</span></div>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="功能导航">
+      <div class="nav-label">工作台</div>
+      <button type="button" class="nav-item active" id="nav-transcribe" data-view="transcribe" aria-current="page">
+        <span class="nav-icon"><svg class="icon"><use href="#i-file-music"/></svg></span>
+        <span class="nav-copy"><span class="nav-title">扒谱转谱</span><span class="nav-desc">链接 / 音视频 / MIDI → 琴谱</span></span>
+        <span class="nav-dot" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="nav-item" id="nav-player" data-view="player">
+        <span class="nav-icon"><svg class="icon"><use href="#i-keyboard"/></svg></span>
+        <span class="nav-copy"><span class="nav-title">曲库·演奏<span class="nav-count" id="nav-lib-count" hidden>0</span></span><span class="nav-desc">内置曲库 · 一键自动弹琴</span></span>
+        <span class="nav-dot" aria-hidden="true"></span>
+      </button>
+    </nav>
+
+    <div class="sidebar-spacer"></div>
+
+    <div class="side-tip" aria-label="快捷键提示">
+      <div class="side-tip-title"><svg class="icon"><use href="#i-sparkles"/></svg>快捷演奏</div>
+      <div class="side-tip-row"><span>开始 / 继续演奏</span><kbd class="kbd" data-hotkey="start">F5</kbd></div>
+      <div class="side-tip-row"><span>随时停止演奏</span><kbd class="kbd" data-hotkey="stop">F7</kbd></div>
+    </div>
+
+    <div class="sidebar-foot">
+      <button type="button" class="about-btn" id="about-btn" aria-haspopup="dialog" aria-controls="about-modal">
+        <span class="about-ico"><svg class="icon"><use href="#i-info"/></svg></span>
+        <span class="about-copy"><span class="about-title">关于与致谢</span><span class="about-sub">开源致谢与免责声明</span></span>
+        <svg class="icon about-chev"><use href="#i-chevron-right"/></svg>
+      </button>
+      <div class="side-meta"><span class="ver-pill" id="app-version">v1.0.0</span><span class="side-note">免费分享 · 仅供学习交流</span></div>
+    </div>
+  </aside>
+
+  <!-- ============ 右侧主内容 ============ -->
+  <main class="main" id="main">
+    <div class="conn-pill" id="conn-pill" data-state="connecting" role="status" aria-live="polite" title="本地服务连接状态">
+      <span class="conn-dot" aria-hidden="true"></span><span id="conn-text">正在连接服务…</span>
+    </div>
+
+    <!-- ==================== 扒谱转谱 ==================== -->
+    <section class="view view-transcribe active" id="view-transcribe" aria-labelledby="title-transcribe">
+      <header class="page-head">
+        <div class="page-head-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span>TRANSCRIBE · 扒谱</div>
+          <h1 id="title-transcribe">扒谱转谱</h1>
+          <p class="slogan">粘贴视频链接或分享文案，或拖入本地音视频 / MIDI，把喜欢的旋律变成光遇 15 键琴谱。</p>
+        </div>
+      </header>
+
+      <div class="workbench">
+        <form class="card input-card" id="transcribe-form" novalidate autocomplete="off">
+          <!-- 音源输入 -->
+          <div class="field-block">
+            <div class="block-head">
+              <label class="block-label" for="source-input"><span class="label-ico"><svg class="icon"><use href="#i-link"/></svg></span>音源</label>
+              <span class="block-meta">支持视频链接 · 本地音视频 · MIDI</span>
+            </div>
+            <div class="source-box" id="source-box">
+              <span class="source-ico" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+              <textarea id="source-input" name="source" rows="2" spellcheck="false" placeholder="粘贴视频链接或整段分享文案（带标题也没关系，会自动识别链接），或输入本地音视频 / MIDI 文件路径…" aria-label="音源链接或本地文件路径" aria-describedby="source-error source-hint"></textarea>
+            </div>
+            <div class="field-error" id="source-error" role="alert" hidden><svg class="icon"><use href="#i-alert-circle"/></svg><span id="source-error-text">请先粘贴视频链接，或选择一个本地文件。</span></div>
+            <div class="source-actions">
+              <button type="button" class="btn btn-soft btn-pick" id="btn-pick-file"><svg class="icon"><use href="#i-folder"/></svg><span>选择本地文件</span></button>
+              <span class="source-hint" id="source-hint"><svg class="icon"><use href="#i-upload"/></svg>也可以把文件直接拖到窗口任意位置</span>
+            </div>
+            <div class="file-chip" id="file-chip" hidden>
+              <span class="file-chip-ico" id="file-chip-ico" aria-hidden="true"></span>
+              <span class="file-chip-copy"><span class="file-chip-name" id="file-chip-name"></span><span class="file-chip-meta" id="file-chip-meta"></span></span>
+              <button type="button" class="chip-x" id="file-chip-clear" aria-label="移除已选文件" title="移除已选文件"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+          </div>
+
+          <!-- 曲名 / 作者 -->
+          <div class="field-grid">
+            <div class="field">
+              <label for="song-name"><svg class="icon"><use href="#i-music"/></svg>曲名<span class="opt">选填</span></label>
+              <input type="text" id="song-name" name="name" maxlength="120" placeholder="留空则自动识别" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="song-author"><svg class="icon"><use href="#i-user"/></svg>作者<span class="opt">选填</span></label>
+              <input type="text" id="song-author" name="author" maxlength="80" placeholder="留空则自动识别或标注「未知」" spellcheck="false">
+            </div>
+          </div>
+
+          <!-- 转谱选项 -->
+          <div class="options-head">
+            <span class="options-title"><svg class="icon"><use href="#i-sliders"/></svg>转谱选项</span>
+            <span class="options-note">默认只生成 .txt 琴谱</span>
+          </div>
+          <div class="option-grid">
+            <label class="option-card" for="opt-piano-only" id="card-piano-only">
+              <input type="checkbox" class="switch-input" id="opt-piano-only">
+              <span class="option-ico tint-sky" aria-hidden="true"><svg class="icon"><use href="#i-piano"/></svg></span>
+              <span class="option-copy"><span class="option-title">仅保留钢琴轨</span><span class="option-desc">云端转谱时只保留钢琴轨（本地转谱不区分乐器）</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <div class="option-card option-select-card" id="card-arrangement">
+              <span class="option-ico tint-mint" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+              <span class="option-copy"><span class="option-title">人声优先编曲</span><span class="option-desc" id="opt-arrangement-desc">整首在本机分离人声、低音与伴奏，再生成带伴奏的琴谱；更慢但更好听，推荐自动和弦高音</span></span>
+              <select id="opt-arrangement" class="option-select-control" aria-label="人声优先编曲风格">
+                <option value="auto_chord">自动和弦高音（推荐）</option>
+                <option value="continuous_high">连续原声高音</option>
+                <option value="off">关闭 · 原始转谱</option>
+              </select>
+            </div>
+            <label class="option-card" for="opt-preview" id="card-preview">
+              <input type="checkbox" class="switch-input" id="opt-preview">
+              <span class="option-ico tint-violet" aria-hidden="true"><svg class="icon"><use href="#i-file-text"/></svg></span>
+              <span class="option-copy"><span class="option-title">简谱预览</span><span class="option-desc">在结果中附带数字简谱，快速核对旋律</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <label class="option-card" for="opt-export-png" id="card-export-png">
+              <input type="checkbox" class="switch-input" id="opt-export-png">
+              <span class="option-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-image"/></svg></span>
+              <span class="option-copy"><span class="option-title">导出键位谱图片</span><span class="option-desc">生成可直接照弹的 PNG 键位谱 / 数字谱</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <label class="option-card" for="opt-always-local" id="card-always-local">
+              <input type="checkbox" class="switch-input" id="opt-always-local">
+              <span class="option-ico tint-sky" aria-hidden="true"><svg class="icon"><use href="#i-cloud-off"/></svg></span>
+              <span class="option-copy"><span class="option-title">始终使用本地转谱</span><span class="option-desc" id="opt-always-local-desc">默认自动：≤15 分钟走云端，超过 15 分钟自动改用本地转谱；开启后所有音频都在本机转谱、不上传云端</span></span>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <!-- PNG 子选项（随“导出键位谱图片”展开） -->
+          <div class="png-panel" id="png-panel" data-open="false" aria-hidden="true" inert>
+            <div class="png-panel-inner">
+              <div class="png-options">
+                <div class="png-opt">
+                  <div class="png-opt-copy"><div class="sub-label">版式</div><div class="sub-help">键位谱照着字母按键弹，数字谱更接近简谱</div></div>
+                  <div class="segmented" role="radiogroup" aria-label="图片版式">
+                    <label class="seg-opt"><input type="radio" name="png-mode" id="png-mode-keys" value="keys" checked><span class="seg-pill"><svg class="icon"><use href="#i-keyboard"/></svg>键位谱</span></label>
+                    <label class="seg-opt"><input type="radio" name="png-mode" id="png-mode-numbers" value="numbers"><span class="seg-pill"><svg class="icon"><use href="#i-hash"/></svg>数字谱</span></label>
+                  </div>
+                </div>
+                <div class="png-opt">
+                  <div class="png-opt-copy"><div class="sub-label">白底打印</div><div class="sub-help">白底黑字，适合打印出来或放在平板上照弹</div></div>
+                  <label class="mini-switch"><input type="checkbox" class="switch-input" id="opt-png-light" aria-label="白底打印"><span class="switch switch-sm" aria-hidden="true"></span></label>
+                </div>
+                <div class="png-opt">
+                  <div class="png-opt-copy"><div class="sub-label">每张最多行数</div><div class="sub-help">行数越少，每张图片里的谱面越大</div></div>
+                  <div class="stepper stepper-sm" data-stepper="png-max-rows">
+                    <button type="button" class="step-btn" data-step="-1" aria-label="减少每张行数"><svg class="icon"><use href="#i-minus"/></svg></button>
+                    <input type="number" id="png-max-rows" min="1" max="30" step="1" value="8" inputmode="numeric" aria-label="每张最多行数">
+                    <button type="button" class="step-btn" data-step="1" aria-label="增加每张行数"><svg class="icon"><use href="#i-plus"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 高级选项 -->
+          <button type="button" class="advanced-toggle" id="btn-advanced" aria-expanded="false" aria-controls="advanced-panel">
+            <span class="adv-left"><svg class="icon"><use href="#i-sliders"/></svg><span>高级选项</span><span class="adv-summary" id="advanced-summary">C 调 · 不限制同时发音 · 网格 0.25 拍 · 默认输出目录</span></span>
+            <svg class="icon adv-chev" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          </button>
+          <div class="advanced-panel" id="advanced-panel" data-open="false" aria-hidden="true" inert>
+            <div class="advanced-inner">
+              <div class="advanced-grid">
+                <div class="field">
+                  <label for="opt-pitch-level"><svg class="icon"><use href="#i-music"/></svg>定调</label>
+                  <div class="select-wrap">
+                    <select id="opt-pitch-level">
+                      <option value="0" selected>0 · C 调（推荐）</option>
+                      <option value="1">1 · C♯ / D♭ 调</option>
+                      <option value="2">2 · D 调</option>
+                      <option value="3">3 · E♭ / D♯ 调</option>
+                      <option value="4">4 · E 调</option>
+                      <option value="5">5 · F 调</option>
+                      <option value="6">6 · F♯ / G♭ 调</option>
+                      <option value="7">7 · G 调</option>
+                      <option value="8">8 · A♭ / G♯ 调</option>
+                      <option value="9">9 · A 调</option>
+                      <option value="10">10 · B♭ / A♯ 调</option>
+                      <option value="11">11 · B 调</option>
+                    </select>
+                    <svg class="icon select-chev" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+                  </div>
+                  <span class="field-help">按演唱者的音域选择，C 调（0）适合大多数人声</span>
+                </div>
+                <div class="field">
+                  <label for="opt-max-poly">同时发音上限</label>
+                  <div class="stepper stepper-wide" data-stepper="opt-max-poly">
+                    <button type="button" class="step-btn" data-step="-1" aria-label="减少同时发音上限"><svg class="icon"><use href="#i-minus"/></svg></button>
+                    <input type="number" id="opt-max-poly" min="0" max="15" step="1" value="0" inputmode="numeric">
+                    <button type="button" class="step-btn" data-step="1" aria-label="增加同时发音上限"><svg class="icon"><use href="#i-plus"/></svg></button>
+                  </div>
+                  <span class="field-help">0 表示不限制；数值越小越接近单指手弹</span>
+                </div>
+                <div class="field">
+                  <label for="opt-grid">量化网格</label>
+                  <div class="input-suffix">
+                    <input type="number" id="opt-grid" min="0" max="2" step="0.05" value="0.25" inputmode="decimal">
+                    <span>拍</span>
+                  </div>
+                  <span class="field-help">把音符对齐到节拍网格，0 表示不量化</span>
+                </div>
+                <div class="field">
+                  <label for="opt-out-dir"><svg class="icon"><use href="#i-folder"/></svg>输出文件夹</label>
+                  <div class="input-with-btn">
+                    <input type="text" id="opt-out-dir" placeholder="留空使用默认输出目录" spellcheck="false">
+                    <button type="button" class="btn btn-soft btn-browse" id="btn-pick-outdir">选择</button>
+                  </div>
+                  <span class="field-help">生成的 .txt 与图片会保存到这里；琴谱同时自动收入「我的曲谱」</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 提交 -->
+          <div class="submit-row">
+            <button type="submit" class="btn btn-primary btn-submit" id="btn-transcribe">
+              <span class="btn-ico-default" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span id="btn-transcribe-text">开始扒谱</span>
+              <span class="submit-arrow" aria-hidden="true"><svg class="icon"><use href="#i-arrow-right"/></svg></span>
+            </button>
+            <div class="submit-side"><svg class="icon"><use href="#i-shield"/></svg><span>默认仅生成 <code>.txt</code> 琴谱并自动收入「我的曲谱」</span></div>
+          </div>
+        </form>
+
+        <!-- 右侧状态 / 结果栏：空闲时展示流程引导，有任务时由 JS 渲染动态卡片 -->
+        <aside class="rail" aria-label="任务状态与结果" aria-live="polite">
+          <div class="rail-inner" id="job-rail">
+            <section class="card guide-card" id="guide-card">
+              <div class="guide-art" aria-hidden="true">
+                <svg viewBox="0 0 360 156" role="presentation">
+                  <defs>
+                    <linearGradient id="gaSky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d7efff"/><stop offset=".5" stop-color="#e3e7ff"/><stop offset="1" stop-color="#f1e3ff"/></linearGradient>
+                    <linearGradient id="gaBlue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#37b6ff"/><stop offset="1" stop-color="#6c6cff"/></linearGradient>
+                    <linearGradient id="gaViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8e78ff"/><stop offset="1" stop-color="#b06bff"/></linearGradient>
+                    <linearGradient id="gaWarm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc96b"/><stop offset="1" stop-color="#ff8c5c"/></linearGradient>
+                    <linearGradient id="gaCloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#edf4ff"/></linearGradient>
+                    <filter id="gaShadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#3556c8" flood-opacity=".18"/></filter>
+                  </defs>
+                  <rect x="0" y="0" width="360" height="156" rx="20" fill="url(#gaSky)"/>
+                  <circle cx="306" cy="38" r="30" fill="url(#gaWarm)" opacity=".3"/>
+                  <circle cx="306" cy="38" r="16" fill="url(#gaWarm)" opacity=".88"/>
+                  <circle cx="40" cy="132" r="48" fill="#ffffff" opacity=".3"/>
+                  <g fill="#ffffff" opacity=".8"><circle cx="40" cy="28" r="2"/><circle cx="84" cy="48" r="1.5"/><circle cx="250" cy="22" r="1.8"/><circle cx="282" cy="80" r="1.5"/><circle cx="24" cy="72" r="1.3"/><circle cx="334" cy="104" r="1.6"/></g>
+                  <path d="M66 34c18-12 40-10 56 2" stroke="#ffffff" stroke-width="2" stroke-linecap="round" fill="none" opacity=".7"/>
+                  <g filter="url(#gaShadow)">
+                    <g fill="url(#gaCloud)"><circle cx="116" cy="76" r="19"/><circle cx="142" cy="64" r="25"/><circle cx="170" cy="76" r="19"/><rect x="97" y="73" width="92" height="24" rx="12"/></g>
+                    <path d="M143 88V69M134 77l9-9 9 9" fill="none" stroke="url(#gaBlue)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </g>
+                  <path d="M196 68c14-11 26-17 40-19" fill="none" stroke="#8fa6ff" stroke-width="2" stroke-linecap="round" stroke-dasharray="1.5 7" opacity=".9"/>
+                  <g transform="translate(232 34) rotate(-8)" fill="url(#gaBlue)"><circle cx="0" cy="24" r="6"/><rect x="3.8" y="1" width="2.8" height="23" rx="1.4"/><path d="M6.6 1.5c5 1.2 8.2 3.8 8.6 8.8" fill="none" stroke="url(#gaBlue)" stroke-width="2.8" stroke-linecap="round"/></g>
+                  <g transform="translate(268 52) rotate(6)" fill="url(#gaViolet)"><circle cx="0" cy="21" r="5.2"/><rect x="3.2" y="2" width="2.6" height="19" rx="1.3"/><ellipse cx="9.6" cy="5.2" rx="5.4" ry="3.2" transform="rotate(24 9.6 5.2)"/></g>
+                  <g transform="translate(300 26) rotate(-6)" fill="url(#gaWarm)"><circle cx="0" cy="16" r="4.4"/><rect x="2.8" y="0" width="2.3" height="16" rx="1.15"/><path d="M5.1.3c4 1 6.6 3 7 7" fill="none" stroke="url(#gaWarm)" stroke-width="2.4" stroke-linecap="round"/></g>
+                  <g transform="translate(228 112)"><path d="M0 0l1.4 3.6L5 5 1.4 6.4 0 10-1.4 6.4-5 5-1.4 3.6z" fill="#ffffff" opacity=".92"/></g>
+                  <g filter="url(#gaShadow)">
+                    <rect x="114" y="114" width="214" height="34" rx="11" fill="#ffffff" opacity=".97"/>
+                    <g fill="#cfdaf2"><rect x="152" y="124" width="1.6" height="24"/><rect x="190" y="124" width="1.6" height="24"/><rect x="228" y="124" width="1.6" height="24"/><rect x="266" y="124" width="1.6" height="24"/><rect x="300" y="124" width="1.6" height="24"/></g>
+                    <g fill="#2b387a" opacity=".88"><rect x="140" y="114" width="13" height="19" rx="3"/><rect x="178" y="114" width="13" height="19" rx="3"/><rect x="216" y="114" width="13" height="19" rx="3"/><rect x="252" y="114" width="13" height="19" rx="3"/><rect x="290" y="114" width="13" height="19" rx="3"/></g>
+                    <g><rect x="122" y="122" width="24" height="18" rx="5" fill="url(#gaBlue)"/><rect x="197" y="122" width="24" height="18" rx="5" fill="url(#gaViolet)"/><rect x="272" y="122" width="24" height="18" rx="5" fill="url(#gaWarm)"/></g>
+                  </g>
+                </svg>
+              </div>
+              <div class="guide-body">
+                <div class="guide-kicker"><svg class="icon"><use href="#i-sparkles"/></svg>TRANSCRIBE PIPELINE</div>
+                <h2 class="guide-title">三步，把喜欢的歌做成光遇琴谱</h2>
+                <p class="guide-lead">把想弹的歌交给 Sky弹琴助手，剩下的交给我们。</p>
+                <ol class="guide-steps">
+                  <li class="guide-step"><span class="gstep-no">01</span><div class="gstep-copy"><div class="gstep-title"><svg class="icon tint-ico sky"><use href="#i-link"/></svg>粘贴链接或拖入文件</div><p>支持 B站 / YouTube 等视频链接，以及本地音频、视频和 MIDI 文件。</p></div></li>
+                  <li class="guide-step"><span class="gstep-no">02</span><div class="gstep-copy"><div class="gstep-title"><svg class="icon tint-ico violet"><use href="#i-cloud"/></svg>AI 转谱（云端 / 本地）</div><p>默认 ≤15 分钟走云端 MuScriptor；超过 15 分钟自动改用本机 Basic Pitch 转谱，也可开启「始终使用本地转谱」，全程不上传云端。</p></div></li>
+                  <li class="guide-step"><span class="gstep-no">03</span><div class="gstep-copy"><div class="gstep-title"><svg class="icon tint-ico sun"><use href="#i-keyboard"/></svg>生成琴谱，马上开弹</div><p>输出光遇 15 键 <code>.txt</code> 琴谱，自动收入「我的曲谱」，还能一键让电脑替你弹。</p></div></li>
+                </ol>
+                <div class="guide-foot"><svg class="icon"><use href="#i-shield"/></svg><span>默认 ≤15 分钟的音频会发送至 MuScriptor 公共转谱服务；超过 15 分钟自动在本机转谱；开启「始终使用本地转谱」后音频不会上传云端。其余处理均在本机完成。</span></div>
+              </div>
+            </section>
+            <div id="job-dynamic"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== 曲库 · 演奏 ==================== -->
+    <section class="view view-player" id="view-player" aria-labelledby="title-player">
+      <header class="page-head page-head-row">
+        <div class="page-head-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span>LIBRARY · PLAY</div>
+          <h1 id="title-player">曲库 · 演奏</h1>
+          <p class="slogan">挑一首喜欢的曲子，Sky弹琴助手会替你敲下每一个音符。</p>
+        </div>
+        <div class="sky-pill" id="sky-pill" data-state="unknown" title="光遇窗口检测状态">
+          <span class="sky-dot" aria-hidden="true"></span>
+          <span class="sky-copy"><span class="sky-label" id="sky-pill-text">正在检测光遇窗口…</span><span class="sky-sub" id="sky-pill-sub">电脑端《光·遇》</span></span>
+        </div>
+      </header>
+
+      <div class="player-layout">
+        <!-- 左：曲库 -->
+        <section class="card library-card" aria-label="曲库">
+          <div class="library-head">
+            <div class="search-box">
+              <svg class="icon search-ico" aria-hidden="true"><use href="#i-search"/></svg>
+              <input type="search" id="library-search" placeholder="搜索曲名、作者或转谱者…" autocomplete="off" spellcheck="false" aria-label="搜索曲库">
+              <button type="button" class="search-clear" id="library-search-clear" aria-label="清空搜索" title="清空搜索" hidden><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="tabs" role="tablist" aria-label="筛选曲库">
+              <button type="button" class="tab active" id="tab-all" role="tab" aria-selected="true" data-scope="all">全部<span class="tab-count" id="count-all">0</span></button>
+              <button type="button" class="tab" id="tab-mine" role="tab" aria-selected="false" data-scope="mine">我的曲谱<span class="tab-count" id="count-mine">0</span></button>
+              <button type="button" class="tab" id="tab-favorites" role="tab" aria-selected="false" data-scope="favorites">收藏<span class="tab-count" id="count-favorites">0</span></button>
+            </div>
+            <div class="library-meta"><span id="library-summary">正在载入曲库…</span><span class="library-skipped" id="library-skipped" hidden></span></div>
+          </div>
+          <div class="library-body" id="library-body">
+            <div class="song-list" id="library-list" role="listbox" aria-label="曲谱列表"></div>
+          </div>
+        </section>
+
+        <!-- 右：演奏台 -->
+        <section class="card player-card" id="player-card" aria-label="演奏控制">
+          <!-- 未选中 / 加载中 / 空库 占位 -->
+          <div class="player-empty" id="player-empty">
+            <div class="pe-art" aria-hidden="true">
+              <span class="pe-glow"></span>
+              <span class="pe-ring"></span>
+              <span class="pe-disc tone-0"><svg class="icon"><use href="#i-music"/></svg></span>
+              <span class="pe-bubble b1"><svg class="icon"><use href="#i-keyboard"/></svg></span>
+              <span class="pe-bubble b2"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+              <span class="pe-bubble b3"><svg class="icon"><use href="#i-play"/></svg></span>
+            </div>
+            <h2 class="pe-title" id="pe-title">还没有选中曲目</h2>
+            <p class="pe-desc" id="pe-desc">从左侧曲库点选一首喜欢的歌，演奏台就会为你亮起。</p>
+            <button type="button" class="pe-btn" id="btn-empty-action" hidden><svg class="icon"><use href="#i-arrow-right"/></svg><span id="btn-empty-action-text">去扒谱</span></button>
+            <div class="pe-tip"><svg class="icon"><use href="#i-info"/></svg><span>演奏前请先打开电脑端《光·遇》并进入游戏</span></div>
+          </div>
+
+          <!-- 选中曲目后的演奏台 -->
+          <div class="player-detail" id="player-detail" hidden>
+            <div class="pd-scroll" id="pd-scroll">
+              <div class="pd-hero">
+                <div class="pd-cover tone-0" id="detail-cover" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></div>
+                <div class="pd-title-wrap">
+                  <div class="pd-badges"><span class="badge badge-source" id="detail-source" data-source="builtin">内置曲库</span><span class="badge badge-mine-flag" id="detail-mine-flag" hidden><svg class="icon"><use href="#i-sparkles"/></svg>我扒的谱</span></div>
+                  <h2 class="pd-title" id="detail-title">—</h2>
+                </div>
+                <button type="button" class="fav-btn" id="btn-favorite" aria-pressed="false" aria-label="收藏曲目" title="收藏 / 取消收藏"><svg class="icon fav-star" aria-hidden="true"><use href="#i-star"/></svg><span id="btn-favorite-text">收藏</span></button>
+                <button type="button" class="btn-delete-song" id="btn-delete-song" hidden title="从“我的曲谱”中删除这份曲谱（不会动内置曲库）">删除</button>
+              </div>
+              <div class="pd-byline">
+                <span class="byline-item"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span class="byline-label">作者</span><span class="byline-value" id="detail-author">—</span></span>
+                <span class="byline-sep" aria-hidden="true"></span>
+                <span class="byline-item"><svg class="icon" aria-hidden="true"><use href="#i-feather"/></svg><span class="byline-label">转谱</span><span class="byline-value" id="detail-transcriber">—</span></span>
+              </div>
+              <div class="pd-stats">
+                <div class="pd-stat"><span class="pd-stat-label">BPM</span><span class="pd-stat-value" id="detail-bpm">—</span></div>
+                <div class="pd-stat"><span class="pd-stat-label">定调</span><span class="pd-stat-value" id="detail-pitch">—</span></div>
+                <div class="pd-stat"><span class="pd-stat-label">音符数</span><span class="pd-stat-value" id="detail-notes">—</span></div>
+                <div class="pd-stat"><span class="pd-stat-label">时长</span><span class="pd-stat-value" id="detail-duration">—</span></div>
+              </div>
+              <div class="stage">
+                <div class="keyboard-panel" id="keyboard-panel">
+                  <div class="kb-head"><span class="kb-title"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>光遇 15 键 · 键位示意</span><span class="kb-tip" id="kb-tip">键位示意</span></div>
+                  <div class="sky-keyboard" id="sky-keyboard" aria-hidden="true">
+                    <span class="key" data-key-index="0">Y</span><span class="key" data-key-index="1">U</span><span class="key" data-key-index="2">I</span><span class="key" data-key-index="3">O</span><span class="key" data-key-index="4">P</span>
+                    <span class="key" data-key-index="5">H</span><span class="key" data-key-index="6">J</span><span class="key" data-key-index="7">K</span><span class="key" data-key-index="8">L</span><span class="key" data-key-index="9">;</span>
+                    <span class="key" data-key-index="10">N</span><span class="key" data-key-index="11">M</span><span class="key" data-key-index="12">,</span><span class="key" data-key-index="13">.</span><span class="key" data-key-index="14">/</span>
+                  </div>
+                  <div class="countdown-overlay" id="countdown-overlay" hidden>
+                    <div class="countdown-ring-wrap">
+                      <svg class="countdown-ring" viewBox="0 0 120 120" aria-hidden="true">
+                        <defs><linearGradient id="cdGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#57c8ff"/><stop offset="1" stop-color="#a07bff"/></linearGradient></defs>
+                        <circle class="ring-bg" cx="60" cy="60" r="52"/>
+                        <circle class="ring-fg" id="countdown-ring-fg" cx="60" cy="60" r="52"/>
+                      </svg>
+                      <div class="countdown-num" id="countdown-num" aria-live="assertive">3</div>
+                    </div>
+                    <div class="countdown-label" id="countdown-label-text">即将开始演奏 · 请保持光遇窗口在前台</div>
+                  </div>
+                </div>
+              </div>
+              <div class="play-status" id="play-status-row" data-state="idle">
+                <div class="status-line"><span class="status-dot" id="play-status-dot" aria-hidden="true"></span><span class="status-text" id="player-status">准备就绪</span></div>
+                <span class="status-extra" id="player-status-sub"></span>
+              </div>
+              <div class="progress-wrap" id="progress-wrap" data-state="idle">
+                <div class="play-progress" id="play-progress" role="progressbar" aria-label="演奏进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="play-progress-fill" id="play-progress-fill"></div></div>
+                <input type="range" class="play-seek" id="play-seek" min="0" max="0" step="50" value="0" aria-label="演奏进度，可拖动跳转到任意位置">
+                <div class="progress-times"><span class="time-current" id="play-current">0:00</span><span class="time-pct" id="play-percent">0%</span><span class="time-total" id="play-total">0:00</span></div>
+              </div>
+              <div class="sky-warning" id="sky-warning" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-cloud-off"/></svg>
+                <div><strong>还没有检测到光遇游戏窗口</strong><span>请先打开电脑端《光·遇》并进入游戏，检测到后这里会自动变为「已检测到」，就可以开始演奏啦。</span></div>
+              </div>
+            </div>
+            <div class="pd-footer">
+              <div class="play-mode-row" id="play-mode-row">
+                <label class="mini-switch" for="opt-background-play" title="后台演奏：不置顶、不切换窗口，直接向光遇窗口发送按键">
+                  <input type="checkbox" class="switch-input" id="opt-background-play" aria-label="后台演奏（不切前台）">
+                  <span class="switch switch-sm" aria-hidden="true"></span>
+                </label>
+                <div class="play-mode-copy"><span class="play-mode-title">后台演奏（不切前台）</span><span class="play-mode-desc" id="play-mode-desc">开启后不置顶、不切换窗口，直接向光遇窗口发送按键</span></div>
+                <span class="play-mode-badge" id="play-mode-badge" hidden>后台</span>
+              </div>
+              <div class="play-mode-row play-guard-row" id="play-guard-row">
+                <div class="play-mode-copy"><span class="play-mode-title">同键快连保护 · 300ms</span><span class="play-mode-desc" id="play-guard-desc">关闭（默认）：原谱全部音符照原样发送，不合并、不替换</span></div>
+                <select class="play-guard-select" id="opt-same-key-guard" aria-label="同键快连保护模式" title="游戏对同一琴键约 300ms 内难以再次触发；好的原谱建议关闭，漏音严重时再选智能合并">
+                  <option value="off" selected>关闭（原谱，默认）</option>
+                  <option value="drop">智能合并（漏音严重时推荐）</option>
+                  <option value="octave">八度补节奏</option>
+                </select>
+              </div>
+              <div class="audition-row">
+                <button type="button" class="btn-audition" id="btn-audition" aria-pressed="false" title="按原谱全部音符在本机合成钢琴声试听：不向光遇发送任何按键，不受同键快连保护影响">
+                  <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-audition-text">试听原谱（只听，不弹游戏）</span>
+                </button>
+                <div class="audition-seek-row" id="audition-seek-row"><span class="audition-time" id="audition-current">0:00</span><input type="range" class="audition-seek" id="audition-seek" min="0" max="0" step="50" value="0" aria-label="试听原谱进度，可拖动跳转到任意位置"><span class="audition-time" id="audition-total">0:00</span></div>
+              </div>
+              <div class="controls" id="play-controls">
+                <button type="button" class="btn-play" id="btn-play" data-mode="play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="btn-play-text">开始演奏</span><kbd class="kbd-on-primary" id="kbd-play">F5</kbd></button>
+                <button type="button" class="btn-ctl" id="btn-pause" title="暂停演奏"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>暂停</span></button>
+                <button type="button" class="btn-ctl btn-stop" id="btn-stop" title="停止演奏"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>停止</span><kbd class="kbd-soft" id="kbd-stop">F7</kbd></button>
+              </div>
+              <p class="play-hint" id="play-hint"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span id="play-hint-text">开始后会置顶光遇窗口并模拟按键；按 <b data-hotkey="stop">F7</b> 可随时停止。</span></p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 拖拽上传覆盖层 -->
+<div class="drop-overlay" id="drop-overlay" aria-hidden="true" hidden>
+  <div class="drop-panel">
+    <div class="drop-ico"><svg class="icon"><use href="#i-cloud-upload"/></svg></div>
+    <h2 class="drop-title">松开鼠标，把文件交给 Sky弹琴助手</h2>
+    <p class="drop-desc">文件会先导入到本机临时目录，再自动填入音源，马上就能开始扒谱。</p>
+    <div class="drop-types"><span class="drop-type">音频 MP3 / WAV / FLAC…</span><span class="drop-type">视频 MP4 / MOV…</span><span class="drop-type">MIDI .mid</span></div>
+  </div>
+</div>
+
+<!-- 关于与致谢 -->
+<div class="modal-backdrop" id="about-modal" hidden>
+  <div class="modal" id="about-dialog" role="dialog" aria-modal="true" aria-labelledby="about-title" aria-describedby="about-desc" tabindex="-1">
+    <button type="button" class="modal-close" id="about-close" aria-label="关闭关于窗口" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+    <div class="about-hero">
+      <div class="about-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="brand-glyph">
+          <path d="M9.2 17.6V7.4l8.6-1.9v9.6" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="6.8" cy="17.8" r="2.4" fill="#fff"/>
+          <circle cx="15.4" cy="15.6" r="2.4" fill="#fff"/>
+          <path d="M18.2 3.8l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z" fill="#ffe1b8"/>
+        </svg>
+      </div>
+      <div>
+        <div class="about-eyebrow">ABOUT &amp; CREDITS</div>
+        <h2 id="about-title">关于与致谢</h2>
+        <p class="about-version">Sky弹琴助手 <span id="about-version">v1.0.0</span> · 免费分享的光遇琴谱桌面小工具</p>
+      </div>
+    </div>
+    <p class="about-desc" id="about-desc">Sky弹琴助手把「扒谱」和「自动弹琴」装进了同一个 Windows 桌面软件：把喜欢的音乐变成光遇 15 键琴谱，再让电脑替你弹给光遇听。它站在许多优秀的开源项目与公共服务之上——</p>
+    <div class="thanks-list">
+      <article class="thanks-item">
+        <span class="thanks-ico tint-violet" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+        <div class="thanks-copy"><h3>muscriptor2sky / muscriptor2sky-skill</h3><p>转谱转换链：把云端识别出的音符整理、对齐并生成光遇琴谱。<span class="tag">MIT</span><span class="tag">作者 eeesssr</span></p></div>
+      </article>
+      <article class="thanks-item">
+        <span class="thanks-ico tint-sky" aria-hidden="true"><svg class="icon"><use href="#i-cloud"/></svg></span>
+        <div class="thanks-copy"><h3>MuScriptor 公共转谱服务</h3><p>提供音频到乐谱的云端 AI 转谱能力。<span class="tag">muscriptor.kyutai.org</span></p></div>
+      </article>
+      <article class="thanks-item">
+        <span class="thanks-ico tint-mint" aria-hidden="true" style="background:linear-gradient(135deg,#e6fff4,#d6f5e8);color:#159a6c"><svg class="icon"><use href="#i-cloud-off"/></svg></span>
+        <div class="thanks-copy"><h3>Basic Pitch 本地转谱（Spotify）</h3><p>本地音频转 MIDI 引擎：使用 Basic Pitch 0.4.0 的 ONNX 模型在本机完成推理与音符整理。<span class="tag">Apache-2.0</span><span class="tag">Copyright 2022 Spotify AB</span></p></div>
+      </article>
+      <article class="thanks-item">
+        <span class="thanks-ico tint-sun" aria-hidden="true"><svg class="icon"><use href="#i-keyboard"/></svg></span>
+        <div class="thanks-copy"><h3>SkyAutoMusic 自动弹琴</h3><p>内置曲库与自动演奏的灵感来源，作者 傅卿何 / Tloml-Starry。原项目免费仅供学习交流，严禁商用。<span class="tag tag-warm">严禁商用</span></p></div>
+      </article>
+    </div>
+    <div class="disclaimer">
+      <div class="disclaimer-title"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>免责声明</div>
+      <ul>
+        <li>本软件仅供学习交流、免费使用，请勿用于任何商业用途。</li>
+        <li>请勿使用本软件破坏游戏公平性，或因自动演奏影响他人正常游戏体验。</li>
+        <li>使用本软件转谱他人作品时，请自行确认已获得相应授权；转谱结果请勿用于侵权用途。</li>
+        <li>本软件与 Kyutai、Spotify 官方均无关联；云端转谱依赖 MuScriptor 公共服务的可用性，本地转谱依赖随包提供的 Basic Pitch 模型与运行时。</li>
+      </ul>
+    </div>
+    <div class="modal-foot">
+      <span>感谢每一位让工具变得更好的开源作者。</span>
+      <button type="button" class="btn modal-ok" id="about-done">知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- 全局通知 -->
+<div class="toast-container" id="toast-container" role="region" aria-label="通知" aria-live="polite"></div>
+
+<noscript><div class="noscript">Sky弹琴助手需要启用 JavaScript 才能运行，请在桌面程序中打开。</div></noscript>
+<script src="/app.js" defer></script>
+</body>
+</html>

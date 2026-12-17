@@ -1,0 +1,20 @@
+Sky弹琴助手
+Copyright (c) 2026 Sky弹琴助手 contributors
+
+This product is dual-licensed under your choice of:
+  - MIT License (see LICENSE-MIT)
+  - Apache License, Version 2.0 (see LICENSE-APACHE)
+
+The dual license above applies to the original source code and documentation of
+Sky弹琴助手. It does NOT override or relicense bundled third-party software,
+pretrained models, or the community SkyStudio song library. See
+THIRD_PARTY_NOTICES.md for details.
+
+Third-party attributions:
+  - muscriptor2sky / muscriptor2sky-skill — eeesssr — MIT
+  - SkyAutoMusic — 傅卿何 (Tloml-Starry) — attribution/non-commercial notice; no explicit LICENSE found
+  - Basic Pitch — Spotify AB — Apache-2.0
+  - Demucs (htdemucs) — Meta Platforms, Inc. and affiliates — MIT
+  - MuScriptor — Kyutai / Mirelo — third-party public transcription service
+  - PyTorch — Meta Platforms, Inc. and contributors — BSD-3-Clause
+  - All other dependencies retain their own licenses.

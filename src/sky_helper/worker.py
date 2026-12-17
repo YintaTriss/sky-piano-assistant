@@ -1,0 +1,386 @@
+# -*- coding: utf-8 -*-
+"""转谱子进程：调用 m2s_skill.pipeline 跑完整链路，把进度/结果写成 JSONL 事件文件。
+
+由 jobs.TranscriptionJobs 启动，父进程通过轮询事件文件获取进度；取消 = 杀掉本进程树。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import re
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+from . import paths
+
+
+def _emit(event_path: str, event: dict[str, Any]) -> None:
+    line = json.dumps(event, ensure_ascii=False, default=str)
+    with open(event_path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+        f.flush()
+
+
+def classify_step(message: str, current: str | None = None) -> str:
+    """把 m2s_skill.pipeline 的 on_step 文案映射到前端步骤条 stage。"""
+    m = str(message or "")
+    if m.strip() == "完成":
+        return "done"
+    if "已经是 MIDI" in m or "转换成光遇" in m or ("琴谱" in m and "迁移" not in m):
+        return "sheet"
+    if "转谱" in m:
+        return "transcribe"
+    if "导出图片" in m or "图片" in m:
+        return "png"
+    if any(k in m for k in ("下载", "视频", "音频", "音轨", "转码", "提取", "抽取", "m4a", "mp3", "wav")):
+        return "audio"
+    if current:
+        return current
+    return "audio"
+
+
+def friendly_error_message(message: str) -> str:
+    """把上游常见英文错误翻译成用户能看懂的中文；无法识别时原样返回。"""
+    msg = str(message or "")
+    low = msg.lower()
+    if "413" in msg or "minutes long" in low or "limit is" in low or "audio file is" in low:
+        dur = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*minutes?\s+long", msg, re.IGNORECASE)
+        lim = re.search(r"limit is\s*([0-9]+(?:\.[0-9]+)?)\s*minutes?", msg, re.IGNORECASE)
+        if dur and lim:
+            return "音频太长了：这段音频约 %s 分钟，超过了公共转谱服务的单次时长上限（%s 分钟）。" % (dur.group(1), lim.group(1))
+        if dur:
+            return "音频太长了：这段音频约 %s 分钟，超过了公共转谱服务的单次时长上限（约 15 分钟）。" % dur.group(1)
+        if lim:
+            return "音频太长了：超过了公共转谱服务的单次时长上限（%s 分钟）。" % lim.group(1)
+        return "音频太长了，超过了公共转谱服务的单次时长上限（约 15 分钟）。"
+    return msg
+
+
+def build_hints(message: str) -> list[str]:
+    msg = str(message or "")
+    low = msg.lower()
+    hints: list[str] = []
+    if "413" in msg or "minutes long" in low or "limit is" in low or "audio file is" in low or "太长" in msg or "时长上限" in msg or "单次时长" in msg:
+        hints.append("MuScriptor 公共转谱服务单次最多处理约 15 分钟的音频。这个视频/音频太长了：请换一个单曲版或较短的视频（≤15 分钟），或者把音频剪辑到 15 分钟以内后，用「选择本地文件」转换。")
+    if "本地转谱" in msg or "basic pitch" in low or "onnxruntime" in low or "本地模型" in msg or "本地引擎" in msg:
+        hints.append("本地转谱全部在本机完成，不需要联网。若反复失败：可关闭「始终使用本地转谱」改回云端（仅适用于 ≤15 分钟音频），或重新解压/安装完整软件包（本地转谱模型与运行时随包提供）。")
+    if any(k in low for k in ("login", "sign in", "signin", "cookie", "登录", "会员", "私密", "private", "paywall", "premium")):
+        hints.append("这个视频可能需要登录、会员或已受限。可以换一个公开链接，或自己导出音频后用「选择本地文件」转换。")
+    if any(k in low for k in ("429", "too many", "rate limit", "限流", "繁忙", "503", "502", "service unavailable", "overloaded", "bad gateway", "busy")):
+        hints.append("转谱服务（MuScriptor 公共接口）繁忙或被限流了，等几分钟再点一次重试。")
+    if any(k in low for k in ("timed out", "timeout", "connection", "getaddrinfo", "network", "网络", "urlerror", "ssl", "proxy", "refused", "unreachable", "remote end closed", "connectionerror", "connecterror")):
+        hints.append("网络连接失败，请检查网络后重试。转谱需要联网访问 muscriptor.kyutai.org。")
+    if "unsupported url" in low or "不支持的" in msg or "无效的" in msg or "invalid url" in low:
+        hints.append("这个链接暂时无法识别，试试换一个公开的视频链接，或直接把本地音频文件拖进来。")
+    if "yt-dlp" in low or "yt_dlp" in low:
+        hints.append("视频下载组件不可用，请确认软件完整解压/安装后重试。")
+    if "ffmpeg" in low:
+        hints.append("音频转码组件不可用，请确认软件完整解压/安装后重试。")
+    if "muscriptor2sky" in low and ("没有找到" in msg or "modulenotfound" in low or "no module" in low):
+        hints.append("琴谱转换组件缺失，请重新安装/解压完整的软件包。")
+    if ("下载" in msg or "download" in low) and not hints:
+        hints.append("视频下载失败：可能是平台限制、需要登录或链接失效。可以换一个公开链接，或自己导出音频后选择本地文件。")
+    if ("超时" in msg or "timeout" in low) and len(hints) < 3:
+        hints.append("请求超时了：公共转谱服务有时比较慢，可以稍后重试；长歌曲耗时 1–5 分钟属于正常。")
+    if not hints:
+        hints.append("可以检查输入后重试；如果一直失败，展开下方详情看看具体原因。")
+    return hints[:3]
+
+
+def _make_result(r: dict[str, Any], payload: dict[str, Any], t0: float) -> dict[str, Any]:
+    info = r.get("info") or {}
+    mel = info.get("melody") or {}
+    st = info.get("stat") or {}
+    out_path = str(r.get("out") or "")
+    if not out_path:
+        raise RuntimeError("转换结束但没有生成琴谱文件")
+    out_name = os.path.basename(out_path)
+    stem = os.path.splitext(out_name)[0]
+    title = payload.get("name") or stem
+    try:
+        bpm = round(float(info.get("bpm", 0) or 0), 2)
+    except Exception:
+        bpm = 0.0
+    try:
+        pitch_level = int(info.get("pitch_level", payload.get("pitchLevel", 0)) or 0)
+    except Exception:
+        pitch_level = 0
+    verify = r.get("verify")
+    if not isinstance(verify, dict):
+        verify = None
+    stat = {str(k): (v if isinstance(v, (int, float, str, bool)) or v is None else str(v)) for k, v in st.items()} if isinstance(st, dict) else None
+    png_paths = [str(p) for p in (r.get("png") or [])]
+    result: dict[str, Any] = {
+        "outPath": out_path,
+        "outName": out_name,
+        "outDir": os.path.dirname(out_path),
+        "title": str(title),
+        "pngPaths": png_paths,
+        "pngSkipped": bool(r.get("png_skipped")),
+        "preview": str(r.get("preview") or ""),
+        "report": str(r.get("report") or ""),
+        "songId": None,
+        "elapsedS": float(r.get("elapsed_s") or round(time.time() - t0, 1)),
+        "metrics": {
+            "srcNotes": int(info.get("src", 0) or 0),
+            "outNotes": int(len(r.get("notes") or [])),
+            "transpose": int(info.get("transpose", 0) or 0),
+            "bpm": bpm,
+            "pitchLevel": pitch_level,
+            "melodyKept": int(mel.get("kept", 0) or 0),
+            "melodyTotal": int(mel.get("total", 0) or 0),
+            "melodyRate": float(mel.get("rate", 0) or 0),
+            "verify": verify,
+            "stat": stat,
+        },
+    }
+    tm = r.get("transcribe_meta") or {}
+    if isinstance(tm, dict) and tm.get("engine") == "local":
+        engine = "local"
+        local_notes = tm.get("note_events")
+    elif tm:
+        engine = "cloud"
+        local_notes = None
+    else:
+        engine = "midi"
+        local_notes = None
+    result["engine"] = engine
+    result["metrics"]["engine"] = engine
+    if local_notes is not None:
+        try:
+            result["metrics"]["localNotes"] = int(local_notes)
+        except Exception:
+            pass
+    return result
+
+
+def main(payload_path: str) -> int:
+    try:
+        payload = json.loads(Path(payload_path).read_text(encoding="utf-8"))
+    except Exception as exc:  # pragma: no cover - 启动参数损坏
+        sys.stderr.write("无法读取任务参数: %s\n" % exc)
+        return 2
+
+    event_path = str(payload.get("eventPath") or "")
+    log_path = str(payload.get("logPath") or "")
+    if log_path:
+        try:
+            log_fh = open(log_path, "a", encoding="utf-8", buffering=1, errors="replace")
+            sys.stdout = log_fh
+            sys.stderr = log_fh
+        except Exception:
+            pass
+
+    def emit(event: dict[str, Any]) -> None:
+        try:
+            _emit(event_path, event)
+        except Exception:
+            pass
+
+    t0 = time.time()
+    last_stage = "prepare"
+    emit({"type": "stage", "stage": "prepare", "message": "正在准备转谱…"})
+    try:
+        from m2s_skill import pipeline
+    except Exception as exc:
+        emit({"type": "error", "message": friendly_error_message("转谱组件加载失败：" + str(exc)), "rawMessage": str(exc), "kind": type(exc).__name__, "detail": traceback.format_exc(), "hints": build_hints(str(exc))})
+        return 1
+    try:
+        from . import local_transcribe as LT
+    except Exception:  # pragma: no cover - 理论上随包提供
+        LT = None  # type: ignore
+
+    always_local = bool(payload.get("alwaysLocal"))
+
+    def on_step(msg: Any) -> None:
+        nonlocal last_stage
+        text = str(msg)
+        stage = classify_step(text, last_stage)
+        last_stage = stage
+        emit({"type": "stage", "stage": stage, "message": text})
+
+    def on_progress(done: Any, total: Any, msg: Any = "") -> None:
+        nonlocal last_stage
+        if last_stage != "transcribe":
+            last_stage = "transcribe"
+            emit({"type": "stage", "stage": "transcribe", "message": "正在转谱（音频 → MIDI）…"})
+        try:
+            d = int(done or 0)
+        except Exception:
+            d = 0
+        try:
+            t = int(total or 0)
+        except Exception:
+            t = 0
+        emit({"type": "progress", "done": max(0, d), "total": max(0, t), "message": str(msg or "")})
+
+    def on_log(msg: Any) -> None:
+        emit({"type": "log", "message": str(msg)})
+
+    def _local_run(audio: str, intro_message: str, duration_s: float | None):
+        """跑本地 Basic Pitch 转谱并返回 (midi_bytes, meta) 供 pipeline.run 继续做琴谱。"""
+        nonlocal last_stage
+        if LT is None:
+            raise RuntimeError("本地转谱组件加载失败")
+        last_stage = "transcribe"
+        emit({"type": "stage", "stage": "transcribe", "message": intro_message})
+        emit({"type": "log", "message": "[engine] " + intro_message})
+        if duration_s is not None:
+            emit({"type": "log", "message": "[engine] audio duration %.1f min; engine=local (basic-pitch-onnx)" % (duration_s / 60.0)})
+        def _local_progress(done: Any, total: Any, msg: Any = "") -> None:
+            try:
+                d = int(done or 0)
+            except Exception:
+                d = 0
+            try:
+                t = int(total or 0)
+            except Exception:
+                t = 0
+            emit({"type": "progress", "done": max(0, d), "total": max(0, t), "message": str(msg or "")})
+        try:
+            res = LT.transcribe_local(audio, on_progress=_local_progress, on_log=lambda m: emit({"type": "log", "message": str(m)}))
+        except LT.LocalTranscribeError as exc:
+            raise LT.LocalTranscribeError("本地转谱失败：" + str(exc))
+        except Exception as exc:
+            raise LT.LocalTranscribeError("本地转谱失败：" + (str(exc) or type(exc).__name__))
+        meta = {
+            "engine": "local",
+            "model": res.get("model") or "basic-pitch-onnx",
+            "note_events": res.get("note_events"),
+            "duration_s": res.get("duration_s"),
+            "elapsed_s": res.get("elapsed_s"),
+        }
+        emit({"type": "log", "message": "[engine] local transcription done: %s notes in %ss" % (res.get("note_events"), res.get("elapsed_s"))})
+        return res["midi_bytes"], meta
+
+    # 冻结包内 sys.executable 是本软件 exe，不能再用 `python -m yt_dlp`；
+    # 改为同一 exe 的 --run-ytdlp 子命令（由 app.py 分派给打包进来的 yt-dlp）。
+    if paths.is_frozen():
+        try:
+            import m2s_skill.fetch as _m2s_fetch
+            def _frozen_ytdlp_cmd():
+                return [sys.executable, "--run-ytdlp"]
+            _m2s_fetch._ytdlp_cmd = _frozen_ytdlp_cmd
+            try:
+                pipeline.F._ytdlp_cmd = _frozen_ytdlp_cmd
+            except Exception:
+                pass
+            emit({"type": "log", "message": "[engine] frozen mode: yt-dlp via `%s --run-ytdlp`" % os.path.basename(sys.executable)})
+        except Exception as exc:
+            emit({"type": "log", "message": "[engine] patch yt-dlp comd failed: %s" % exc})
+
+    original_transcribe = pipeline.T.transcribe
+
+    def routed_transcribe(audio: str, instruments: Any = None, on_progress: Any = None, **kwargs: Any):
+        """引擎路由：始终本地 / 超过 15 分钟自动本地 / 其余云端（云端 413 时回退本地）。"""
+        if LT is None:
+            return original_transcribe(audio, instruments=instruments, on_progress=on_progress)
+        status = LT.local_engine_status()
+        duration_s = LT.probe_duration_seconds(audio)
+        if duration_s is not None:
+            emit({"type": "log", "message": "[engine] probed duration %.1f s" % duration_s})
+        decision = LT.choose_engine(duration_s, always_local=always_local)
+        if decision == "local":
+            if not status.get("available"):
+                raise LT.LocalTranscribeError("需要本地转谱，但本地转谱组件不可用：" + (status.get("reason") or "未知原因"))
+            if always_local:
+                msg = "已开启「始终使用本地转谱」，正在本机转谱（不会上传云端）…"
+            else:
+                mins = ("%.1f" % (duration_s / 60.0)) if duration_s else "?"
+                msg = "音频约 %s 分钟，超过云端转谱 15 分钟上限，自动改用本地转谱（本机处理，不会上传云端）…" % mins
+            return _local_run(audio, msg, duration_s)
+        try:
+            return original_transcribe(audio, instruments=instruments, on_progress=on_progress)
+        except Exception as exc:
+            if LT.is_cloud_too_long_error(str(exc)) and status.get("available"):
+                emit({"type": "log", "message": "[engine] cloud rejected as too long; falling back to local"})
+                return _local_run(audio, "云端转谱提示音频过长，自动改用本地转谱（本机处理，不会上传云端）…", duration_s)
+            raise
+
+    arrangement_mode = str(payload.get("arrangement") or "off").strip().lower()
+    if arrangement_mode in ("auto_chord", "continuous_high"):
+        # 人声优先编曲：本机 Demucs 分轨 -> Basic Pitch 各轨提取 -> 自动和弦/连续高音编排；不走上行云端。
+        from . import arrangement as ARR
+        import tempfile as _tempfile
+        from m2s_skill import fetch as _fetch
+        _tmp = _tempfile.mkdtemp(prefix="sky-arrange-src-")
+        try:
+            emit({"type": "stage", "stage": "prepare", "message": "正在获取音频（人声优先编曲）…"})
+            audio = _fetch.prepare_audio(payload.get("source") or "", _tmp, on_log=on_log, on_note=lambda m: on_step(m))
+            out_base = payload.get("outDir") or str(paths.default_output_dir())
+            r = ARR.arrange_song(str(audio), out_dir=out_base, name=payload.get("name") or None, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, on_stage=on_step, on_progress=on_progress, on_log=on_log)
+        finally:
+            try: shutil.rmtree(_tmp, ignore_errors=True)
+            except Exception: pass
+        result = _make_result(r, payload, t0)
+        result["title"] = os.path.splitext(os.path.basename(str(r.get("out") or "")))[0]
+        result["engine"] = "vocal-first"
+        result["metrics"]["engine"] = "vocal-first"
+        result["report"] = str(r.get("report") or "")
+        result["arrangement"] = r.get("arrangement") or {}
+        emit({"type": "stage", "stage": "done", "message": "完成"})
+        emit({"type": "result", "result": result})
+        return 0
+
+    # 让 m2s_skill.pipeline.run 在「音频 -> MIDI」这一步走我们的路由；其余链路原样复用
+    pipeline.T.transcribe = routed_transcribe
+
+    try:
+        r = pipeline.run(
+            payload.get("source") or "",
+            out_dir=payload.get("outDir") or None,
+            name=payload.get("name") or None,
+            author=payload.get("author") or None,
+            transcribed=payload.get("transcribed") or None,
+            pitch_level=int(payload.get("pitchLevel", 0) or 0),
+            max_poly=int(payload.get("maxPoly", 0) or 0),
+            grid=float(payload.get("grid", 0.25) or 0.25),
+            instruments=payload.get("instruments") or None,
+            on_step=on_step,
+            on_progress=on_progress,
+            on_log=on_log,
+            png=bool(payload.get("png")),
+            png_mode=payload.get("pngMode") or "keys",
+            png_light=bool(payload.get("pngLight")),
+            png_max_rows=int(payload.get("pngMaxRows", 8) if payload.get("pngMaxRows") is not None else 8),
+            preview=bool(payload.get("preview")),
+        )
+        result = _make_result(r, payload, t0)
+        try:
+            result["report"] = pipeline.format_report(r)
+        except Exception:
+            result["report"] = ""
+        try:
+            eng = result.get("engine")
+            if eng == "local":
+                result["report"] = result["report"].rstrip() + "\n转谱引擎：本地 Basic Pitch（本机转谱，音频未上传云端）"
+            elif eng == "cloud":
+                result["report"] = result["report"].rstrip() + "\n转谱引擎：云端 MuScriptor 公共转谱服务"
+            elif eng == "midi":
+                result["report"] = result["report"].rstrip() + "\n转谱引擎：输入已是 MIDI（跳过转谱）"
+        except Exception:
+            pass
+    except Exception as exc:
+        detail = traceback.format_exc()
+        try:
+            sys.stderr.write(detail + "\n")
+        except Exception:
+            pass
+        message = str(exc) or type(exc).__name__
+        emit({"type": "error", "message": friendly_error_message(message), "rawMessage": message, "kind": type(exc).__name__, "detail": detail, "hints": build_hints(message)})
+        return 1
+    except SystemExit as exc:  # pragma: no cover
+        emit({"type": "error", "message": "转谱进程提前退出（code=%s）" % getattr(exc, "code", "?"), "kind": "SystemExit", "detail": "", "hints": build_hints("")})
+        return 1
+
+    emit({"type": "stage", "stage": "done", "message": "完成"})
+    emit({"type": "result", "result": result})
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else ""))

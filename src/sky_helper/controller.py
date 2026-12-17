@@ -1,0 +1,637 @@
+# -*- coding: utf-8 -*-
+"""应用控制器：把曲库、转谱任务、播放引擎、热键、窗口检测、文件对话框串起来。
+
+server.py 的 HTTP 路由只做参数转发，所有业务逻辑都在这里，便于直接单测。
+"""
+from __future__ import annotations
+
+import copy
+import os
+import re
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from . import paths, winutil
+from .hotkeys import HotkeyManager
+from .jobs import JobError, TranscriptionJobs
+from .library import Library
+from .player import PlayerEngine, PlayerError
+
+SKY_NOT_FOUND_MSG = "未检测到光遇游戏窗口，请先打开电脑端《光·遇》并进入游戏"
+
+_KIND_FILETYPES: dict[str, list[tuple[str, str]]] = {
+    "media": [("音频 / 视频文件", "*.mp3 *.wav *.m4a *.flac *.ogg *.aac *.wma *.mp4 *.mkv *.webm *.mov *.avi *.flv *.ts *.m4s"), ("所有文件", "*.*")],
+    "midi": [("MIDI 文件", "*.mid *.midi"), ("所有文件", "*.*")],
+    "sheet": [("光遇琴谱", "*.txt *.json"), ("所有文件", "*.*")],
+    "any": [("所有文件", "*.*")],
+}
+_KIND_TITLES = {"media": "选择音频或视频文件", "midi": "选择 MIDI 文件", "sheet": "选择光遇琴谱", "any": "选择文件"}
+_BAD_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _err(code: str, message: str) -> dict[str, Any]:
+    return {"ok": False, "error": {"code": code, "message": message}}
+
+
+def _safe_upload_name(name: str) -> str:
+    base = os.path.basename(str(name or "").replace("\\", "/")).strip()
+    base = _BAD_FILE_CHARS.sub("_", base)
+    base = base.strip(" .")
+    if not base:
+        base = "upload.bin"
+    if len(base) > 120:
+        stem, ext = os.path.splitext(base)
+        base = stem[: 120 - len(ext)] + ext
+    return base
+
+
+class AppController:
+    def __init__(self, library: Any = None, jobs: Any = None, player: Any = None, hotkeys: Any = None, auto_hotkeys: bool = False, data_dir: str | os.PathLike | None = None):
+        if data_dir is not None:
+            os.environ["SKY_HELPER_USER_DIR"] = str(data_dir)
+        self._lock = threading.RLock()
+        self._play_lock = threading.Lock()
+        self._hotkeys_lock = threading.Lock()
+        self.selected_id: str | None = None
+        self._notice: dict[str, Any] | None = None
+        # 发布默认：后台演奏默认打开；同键保护默认关闭（好的原谱尽量原样弹，仅在漏音严重时再开启智能合并）。
+        self._background_play: bool = True
+        self._same_key_guard: str = "off"
+        try:
+            _cfg = paths.load_config()
+            self._background_play = bool(_cfg.get("backgroundPlay", True))
+            _guard = str(_cfg.get("sameKeyGuard", "off") or "off").lower()
+            self._same_key_guard = _guard if _guard in ("drop", "octave", "off") else "off"
+        except Exception:
+            self._background_play = True
+            self._same_key_guard = "off"
+        self.library = library or Library(str(paths.builtin_library_dir()), str(paths.user_library_dir()), str(paths.favorites_path()))
+        self.player = player or PlayerEngine()
+        self._foreground_backend = self.player.key_backend
+        try:
+            self._foreground_hold_ms = float(getattr(self.player, "hold_ms", 45.0))
+        except Exception:
+            self._foreground_hold_ms = 45.0
+        try:
+            self._foreground_hold_cap_ratio = float(getattr(self.player, "hold_cap_ratio", 0.8))
+        except Exception:
+            self._foreground_hold_cap_ratio = 0.8
+        self.jobs = jobs or TranscriptionJobs(library=self.library)
+        self.hotkeys = hotkeys or HotkeyManager()
+        self._hotkeys_ok: bool | None = None
+        self._hotkey_error: str | None = None
+        self._guard_lock = threading.Lock()
+        self._guard_stop: threading.Event | None = None
+        if auto_hotkeys:
+            self.register_hotkeys()
+
+    # ------------------------------------------------------------------ 基础状态
+    def _counts(self) -> dict[str, int]:
+        try:
+            c = self.library.counts()
+        except Exception:
+            c = {}
+        return {"all": int(c.get("all", 0)), "mine": int(c.get("mine", 0)), "favorites": int(c.get("favorites", 0)), "skipped": int(c.get("skipped", 0))}
+
+    def bootstrap(self) -> dict[str, Any]:
+        local_info: dict[str, Any] = {"available": False, "engine": "basic-pitch-onnx", "label": "本地 Basic Pitch（本机转谱）", "reason": "本地转谱组件不可用"}
+        try:
+            from . import local_transcribe as LT
+            st = LT.local_engine_status()
+            local_info = {"available": bool(st.get("available")), "engine": str(st.get("engine") or "basic-pitch-onnx"), "label": str(st.get("label") or "本地 Basic Pitch（本机转谱）"), "reason": str(st.get("reason") or "")}
+        except Exception as exc:
+            local_info["reason"] = str(exc)
+        return {
+            "ok": True,
+            "app": {"name": paths.APP_NAME, "version": paths.VERSION},
+            "hotkeys": {"start": "F5", "stop": "F7"},
+            "library": self._counts(),
+            "engine": {"cloudLimitMinutes": 15, "local": local_info},
+            "backgroundPlay": bool(self._background_play),
+            "sameKeyGuard": str(self._same_key_guard),
+            "sameKeyGuardMs": 300,
+        }
+
+    def _sky_info(self) -> dict[str, Any]:
+        try:
+            info = winutil.get_sky_window_info()
+            if isinstance(info, dict):
+                return {"detected": bool(info.get("detected")), "title": str(info.get("title") or "")}
+        except Exception:
+            pass
+        return {"detected": False, "title": ""}
+
+    def _set_notice(self, text: str, level: str = "info") -> None:
+        with self._lock:
+            self._notice = {"text": str(text), "level": level, "at": int(time.time() * 1000)}
+
+    def _get_notice(self) -> dict[str, Any] | None:
+        with self._lock:
+            return copy.deepcopy(self._notice)
+
+    # ------------------------------------------------------------------ 曲库
+    def library_list(self, scope: str = "all", q: str = "") -> dict[str, Any]:
+        scope = scope if scope in ("all", "mine", "favorites") else "all"
+        try:
+            items = self.library.list(scope=scope, q=q or "")
+        except Exception as exc:
+            return _err("INTERNAL", "读取曲库失败：%s" % exc)
+        counts = self._counts()
+        return {"ok": True, "total": len(items), "counts": counts, "items": items}
+
+    def favorite(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            return _err("BAD_REQUEST", "请求格式不正确")
+        song_id = body.get("id")
+        fav = bool(body.get("favorite"))
+        if not isinstance(song_id, str) or not song_id:
+            return _err("BAD_REQUEST", "缺少曲谱 id")
+        try:
+            val = bool(self.library.set_favorite(song_id, fav))
+        except KeyError:
+            return _err("NOT_FOUND", "这首曲谱不存在或已被移除")
+        except Exception as exc:
+            return _err("INTERNAL", "收藏失败：%s" % exc)
+        return {"ok": True, "favorite": val, "counts": self._counts()}
+
+    def select(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            return _err("BAD_REQUEST", "请求格式不正确")
+        song_id = body.get("id")
+        if song_id in (None, ""):
+            self.selected_id = None
+            return {"ok": True, "selectedId": None}
+        if not isinstance(song_id, str):
+            return _err("BAD_REQUEST", "曲谱 id 格式不正确")
+        try:
+            self.library.get(song_id)
+        except Exception:
+            return _err("NOT_FOUND", "这首曲谱不存在或已被移除")
+        self.selected_id = song_id
+        return {"ok": True, "selectedId": song_id}
+
+    # ------------------------------------------------------------------ 转谱任务
+    def delete_song(self, body: Any = None) -> dict[str, Any]:
+        """从“我的曲谱”删除用户曲谱；内置曲谱只读，正在演奏该曲时拒绝删除。"""
+        body = body if isinstance(body, dict) else {}
+        target = body.get("id")
+        if not isinstance(target, str) or not target:
+            return _err("BAD_REQUEST", "缺少要删除的曲谱 id")
+        try:
+            st = self.player.status()
+            if st.get("state") in ("counting", "playing", "paused") and str(st.get("songId")) == target:
+                return _err("PLAYER_BUSY", "正在演奏这首曲谱，请先停止演奏再删除")
+        except Exception:
+            pass
+        try:
+            item = self.library.delete_user(target)
+        except PermissionError as exc:
+            return _err("FORBIDDEN", str(exc))
+        except KeyError:
+            return _err("NOT_FOUND", "这首曲谱已不在曲库中")
+        except Exception as exc:
+            return _err("DELETE_FAILED", "删除曲谱失败：%s" % exc)
+        if self.selected_id == target:
+            self.selected_id = None
+        return {"ok": True, "deleted": item, "selectedId": self.selected_id, "counts": self._counts()}
+
+    def transcribe(self, body: Any) -> dict[str, Any]:
+        try:
+            job = self.jobs.start(body if isinstance(body, dict) else {})
+        except JobError as exc:
+            return _err(exc.code, exc.message)
+        except Exception as exc:
+            return _err("INTERNAL", "启动转谱失败：%s" % exc)
+        return {"ok": True, "job": job}
+
+    def job_status(self) -> dict[str, Any]:
+        return {"ok": True, "job": self.jobs.status()}
+
+    def job_cancel(self) -> dict[str, Any]:
+        try:
+            job = self.jobs.cancel()
+        except Exception as exc:
+            return _err("INTERNAL", "取消任务失败：%s" % exc)
+        return {"ok": True, "job": job}
+
+    # ------------------------------------------------------------------ 演奏期间的焦点守护
+    def _stop_focus_guard(self) -> None:
+        with self._guard_lock:
+            ev = self._guard_stop
+            self._guard_stop = None
+        if ev is not None:
+            ev.set()
+
+    def _start_focus_guard(self, hwnd: int) -> None:
+        """演奏期间每 ~120ms 检查一次前台窗口，被抢焦点时把光遇重新切回前台。
+
+        只在 counting/playing 状态工作；暂停/结束/停止后自动退出。
+        """
+        if not hwnd:
+            return
+        self._stop_focus_guard()
+        stop = threading.Event()
+        with self._guard_lock:
+            self._guard_stop = stop
+
+        def _loop() -> None:
+            while not stop.wait(0.12):
+                try:
+                    state = self.player.status().get("state")
+                except Exception:
+                    break
+                if state not in ("counting", "playing"):
+                    if state in ("idle", "finished", "stopped", "error"):
+                        break
+                    continue
+                try:
+                    if winutil.get_foreground_window() != int(hwnd):
+                        winutil.focus_sky_window(hwnd)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_loop, name="sky-focus-guard", daemon=True).start()
+
+    def _ensure_focus_guard(self) -> None:
+        if getattr(self, "_background_play", False):
+            return
+        try:
+            state = self.player.status().get("state")
+        except Exception:
+            return
+        if state not in ("counting", "playing"):
+            return
+        try:
+            hwnd = winutil.find_sky_window()
+        except Exception:
+            hwnd = None
+        if hwnd:
+            self._start_focus_guard(int(hwnd))
+
+    # ------------------------------------------------------------------ 演奏
+    def player_state(self) -> dict[str, Any]:
+        try:
+            status = self.player.status()
+        except Exception as exc:
+            status = {"state": "error", "songId": None, "title": "", "positionMs": 0, "durationMs": 0, "eventIndex": 0, "eventCount": 0, "countdownMs": 0, "message": "状态读取失败", "error": str(exc)}
+        return {"ok": True, "player": status, "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300}
+
+    def _player_mode_payload(self) -> dict[str, Any]:
+        return {"ok": True, "backgroundPlay": bool(self._background_play), "sameKeyGuard": str(self._same_key_guard), "sameKeyGuardMs": 300, "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+
+    def set_player_mode(self, body: Any = None) -> dict[str, Any]:
+        """切换演奏选项：background=后台 PostMessage；sameKeyGuard=同键快连保护（drop/octave/off）。"""
+        body = body if isinstance(body, dict) else {}
+        has_bg = "background" in body
+        has_guard = "sameKeyGuard" in body
+        if not has_bg and not has_guard:
+            return _err("BAD_REQUEST", "缺少 background 或 sameKeyGuard 参数")
+        if has_guard:
+            mode = str(body.get("sameKeyGuard") or "").strip().lower()
+            if mode not in ("drop", "octave", "off"):
+                return _err("BAD_REQUEST", "sameKeyGuard 只能是 drop、octave 或 off")
+            with self._lock:
+                self._same_key_guard = mode
+            try:
+                cfg = paths.load_config()
+                cfg["sameKeyGuard"] = mode
+                paths.save_config(cfg)
+            except Exception:
+                pass
+        if has_bg:
+            enabled = bool(body.get("background"))
+            with self._lock:
+                self._background_play = enabled
+            if enabled:
+                try:
+                    hwnd = winutil.find_sky_window()
+                except Exception:
+                    hwnd = None
+                if hwnd:
+                    try:
+                        winutil.clear_topmost(int(hwnd))
+                    except Exception:
+                        pass
+            try:
+                cfg = paths.load_config()
+                cfg["backgroundPlay"] = bool(enabled)
+                paths.save_config(cfg)
+            except Exception:
+                pass
+        return self._player_mode_payload()
+
+    def preview_song(self, body: Any = None) -> dict[str, Any]:
+        """试听原谱：只读取原始曲谱事件给前端本机合成钢琴声，不启动播放器、不发送任何按键、不应用同键保护。"""
+        body = body if isinstance(body, dict) else {}
+        target = body.get("id") or self.selected_id
+        if not target:
+            return _err("NO_SELECTION", "请先在曲库中选择一首曲谱")
+        if not isinstance(target, str):
+            return _err("BAD_REQUEST", "曲谱 id 格式不正确")
+        try:
+            song = self.library.get_player_song(target)
+        except KeyError:
+            return _err("NOT_FOUND", "这首曲谱已不在曲库中，请重新选择")
+        except Exception as exc:
+            return _err("PLAYER_ERROR", "曲谱解析失败：%s" % exc)
+        events = song.get("events") or []
+        notes: list[list[Any]] = []
+        if events:
+            first_ms = float(events[0][0])
+            for time_ms, keys in events:
+                offset = int(round(float(time_ms) - first_ms))
+                for key in keys:
+                    notes.append([offset, str(key)])
+            last_offset = int(round(float(events[-1][0]) - first_ms))
+        else:
+            last_offset = 0
+        if not notes:
+            return _err("EMPTY_SONG", "这首曲谱没有可试听的音符")
+        try:
+            duration_ms = int(song.get("durationMs") or 0)
+        except Exception:
+            duration_ms = 0
+        duration_ms = max(duration_ms, last_offset)
+        return {"ok": True, "id": str(target), "title": str(song.get("title") or ""), "author": str(song.get("author") or ""), "notes": notes, "noteCount": len(notes), "durationMs": duration_ms}
+
+    def play(self, body: Any = None) -> dict[str, Any]:
+        body = body if isinstance(body, dict) else {}
+        with self._play_lock:
+            target = body.get("id") or self.selected_id
+            if not target:
+                return _err("NO_SELECTION", "请先在曲库中选择一首曲谱")
+            if not isinstance(target, str):
+                return _err("BAD_REQUEST", "曲谱 id 格式不正确")
+            try:
+                state = self.player.status().get("state")
+            except Exception:
+                state = "idle"
+            if state == "paused":
+                try:
+                    self.player.resume()
+                except Exception as exc:
+                    return _err("PLAYER_ERROR", "继续演奏失败：%s" % exc)
+                self._ensure_focus_guard()
+                return {"ok": True, "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+            if state in ("counting", "playing"):
+                return _err("ALREADY_PLAYING", "正在演奏中，按 F7 可停止")
+            try:
+                song = self.library.get_player_song(target)
+            except KeyError:
+                return _err("NOT_FOUND", "这首曲谱已不在曲库中，请重新选择")
+            except Exception as exc:
+                return _err("PLAYER_ERROR", "曲谱解析失败：%s" % exc)
+            try:
+                hwnd = winutil.find_sky_window()
+            except Exception:
+                hwnd = None
+            if not hwnd:
+                self._set_notice(SKY_NOT_FOUND_MSG, "warn")
+                return _err("SKY_NOT_FOUND", SKY_NOT_FOUND_MSG)
+            background = bool(self._background_play)
+            try:
+                # 后台/失焦时游戏帧率会被系统压低，45ms 的短按可能整个落在两帧之间被漏掉；
+                # 实测真实光遇：后台模式把保持时间提高到 140ms（仍受下一音间隔 0.8 倍上限约束）后，
+                # 自动扒出的 30 分钟长谱在游戏未聚焦时也能逐音发声。前台模式保持原 45ms。
+                self.player.hold_ms = 180.0 if background else self._foreground_hold_ms
+                self.player.hold_cap_ratio = 0.95 if background else self._foreground_hold_cap_ratio
+            except Exception:
+                pass
+            if background:
+                # 后台模式：不置顶、不切前台；直接向光遇窗口 PostMessage 按键（后台窗口也能收到）
+                try:
+                    from . import keys as _keys
+                    self.player.set_key_backend(_keys.PostMessageKeyboard(int(hwnd), min_hold_ms=0.0))
+                except Exception as exc:
+                    return _err("PLAYER_ERROR", "无法启用后台演奏：%s" % exc)
+                try:
+                    winutil.clear_topmost(int(hwnd))
+                except Exception:
+                    pass
+                focused = True
+            else:
+                try:
+                    if self.player.key_backend is not self._foreground_backend:
+                        self.player.set_key_backend(self._foreground_backend)
+                except Exception:
+                    pass
+                try:
+                    focused = bool(winutil.focus_sky_window(hwnd))
+                except Exception:
+                    focused = False
+                if not focused:
+                    msg = "找到了光遇窗口，但没能把它切到前台。请手动点一下游戏窗口再试（或尝试以管理员身份运行本软件）。"
+                    self._set_notice(msg, "warn")
+                    return _err("PLAYER_ERROR", msg)
+            try:
+                self.player.same_key_mode = str(self._same_key_guard)
+                self.player.same_key_guard_ms = 300.0
+                self.player.play(song, start_ms=body.get("startMs", 0.0))
+            except PlayerError as exc:
+                text = str(exc)
+                code = "ALREADY_PLAYING" if "演奏中" in text else "PLAYER_ERROR"
+                return _err(code, text)
+            except Exception as exc:
+                return _err("PLAYER_ERROR", "无法开始演奏：%s" % exc)
+            self.selected_id = target
+            if not background:
+                self._start_focus_guard(int(hwnd))
+            with self._lock:
+                if self._notice and self._notice.get("level") in ("warn", "error"):
+                    self._notice = None
+            return {"ok": True, "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+
+    def seek(self, body: Any = None) -> dict[str, Any]:
+        """拖动游戏演奏进度：支持 playing/paused/counting；不存在活动演奏时返回错误。"""
+        body = body if isinstance(body, dict) else {}
+        raw = body.get("positionMs")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return _err("BAD_REQUEST", "缺少有效的 positionMs 参数")
+        try:
+            ok = self.player.seek(float(raw))
+        except Exception as exc:
+            return _err("PLAYER_ERROR", "跳转演奏位置失败：%s" % exc)
+        if not ok:
+            return _err("NOT_PLAYING", "当前没有正在演奏的曲目，无法跳转进度")
+        return {"ok": True, "player": self.player.status(), "sky": self._sky_info(), "notice": self._get_notice(), "selectedId": self.selected_id}
+
+    def pause(self) -> dict[str, Any]:
+        self._stop_focus_guard()
+        try:
+            self.player.pause()
+        except Exception:
+            pass
+        return {"ok": True, "player": self.player.status()}
+
+    def resume(self) -> dict[str, Any]:
+        try:
+            self.player.resume()
+        except Exception:
+            pass
+        self._ensure_focus_guard()
+        return {"ok": True, "player": self.player.status()}
+
+    def stop(self) -> dict[str, Any]:
+        self._stop_focus_guard()
+        try:
+            self.player.stop()
+        except Exception:
+            pass
+        return {"ok": True, "player": self.player.status()}
+
+    # ------------------------------------------------------------------ 热键
+    def register_hotkeys(self) -> tuple[bool, str | None]:
+        with self._hotkeys_lock:
+            if self._hotkeys_ok:
+                return True, None
+            try:
+                ok, err = self.hotkeys.register(self._on_hotkey_start, self._on_hotkey_stop, "F5", "F7")
+            except Exception as exc:
+                ok, err = False, str(exc)
+            self._hotkeys_ok = bool(ok)
+            self._hotkey_error = None if ok else (err or "全局热键注册失败")
+            return bool(ok), self._hotkey_error
+
+    def _on_hotkey_start(self) -> None:
+        try:
+            res = self.play({})
+            if not res.get("ok"):
+                self._set_notice(str((res.get("error") or {}).get("message") or "无法开始演奏"), "warn")
+        except Exception as exc:
+            self._set_notice("开始演奏失败：%s" % exc, "error")
+
+    def _on_hotkey_stop(self) -> None:
+        try:
+            self.stop()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ 文件/对话框
+    def open_path(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            return _err("BAD_REQUEST", "请求格式不正确")
+        raw = body.get("path")
+        reveal = bool(body.get("reveal"))
+        if not isinstance(raw, str) or not raw.strip():
+            return _err("BAD_REQUEST", "缺少路径")
+        p = Path(raw).expanduser()
+        try:
+            exists = p.exists()
+        except OSError:
+            exists = False
+        if not exists:
+            return _err("NOT_FOUND", "路径不存在：%s" % raw)
+        try:
+            if reveal:
+                if os.name == "nt":
+                    subprocess.Popen(["explorer", "/select,", str(p)])
+                else:
+                    subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)])
+            else:
+                if os.name == "nt":
+                    os.startfile(str(p))  # type: ignore[attr-defined]
+                else:
+                    subprocess.Popen(["xdg-open", str(p)])
+        except Exception as exc:
+            return _err("OPEN_FAILED", "无法打开：%s" % exc)
+        return {"ok": True}
+
+    def pick_file(self, kind: str = "media") -> dict[str, Any]:
+        kind = kind if kind in _KIND_FILETYPES else "media"
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+                root.update()
+            except Exception:
+                pass
+            try:
+                selected = filedialog.askopenfilename(parent=root, title=_KIND_TITLES[kind], filetypes=_KIND_FILETYPES[kind])
+            finally:
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
+            return {"ok": True, "path": str(selected) if selected else None}
+        except Exception as exc:
+            return _err("PICK_FAILED", "无法打开文件选择框：%s" % exc)
+
+    def pick_folder(self) -> dict[str, Any]:
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+                root.update()
+            except Exception:
+                pass
+            try:
+                selected = filedialog.askdirectory(parent=root, title="选择输出文件夹", mustexist=True)
+            finally:
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
+            return {"ok": True, "path": str(selected) if selected else None}
+        except Exception as exc:
+            return _err("PICK_FAILED", "无法打开文件夹选择框：%s" % exc)
+
+    def save_upload(self, name: str, stream: BinaryIO, length: int) -> dict[str, Any]:
+        """把拖拽上传的文件流保存到上传目录。"""
+        try:
+            length = int(length)
+        except Exception:
+            return _err("BAD_REQUEST", "缺少文件大小")
+        if length <= 0:
+            return _err("BAD_REQUEST", "文件内容为空")
+        safe = _safe_upload_name(name)
+        dest = paths.uploads_dir() / ("%d-%s-%s" % (int(time.time()), uuid.uuid4().hex[:6], safe))
+        size = 0
+        try:
+            with open(dest, "wb") as f:
+                remaining = length
+                while remaining > 0:
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    size += len(chunk)
+                    remaining -= len(chunk)
+        except Exception as exc:
+            try:
+                dest.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return _err("UPLOAD_FAILED", "文件上传保存失败：%s" % exc)
+        if size != length:
+            try:
+                dest.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return _err("UPLOAD_FAILED", "文件没有完整上传（%d/%d 字节），请重试" % (size, length))
+        return {"ok": True, "path": str(dest), "name": safe, "size": size}
+
+    # ------------------------------------------------------------------ 收尾
+    def shutdown(self) -> None:
+        self._stop_focus_guard()
+        try:
+            self.hotkeys.unregister()
+        except Exception:
+            pass
+        try:
+            self.player.stop()
+        except Exception:
+            pass
+        try:
+            self.jobs.shutdown()
+        except Exception:
+            pass

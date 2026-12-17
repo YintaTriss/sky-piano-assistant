@@ -1,0 +1,274 @@
+# -*- coding: utf-8 -*-
+"""人声优先的伴奏编曲流水线（Sky弹琴助手，2026-12-17）。
+
+流程：原音频 -> Demucs(htdemucs) 四轨分离 -> 各轨只用本机 Basic Pitch ONNX 提取
+-> 人声主旋律优先的键位编排 -> SkyStudio .txt。
+两种高音层风格：
+  auto_chord      : 人声 + 低音 + 按低音根音生成的自动和弦高音（底色稳定，推荐）
+  continuous_high : 人声 + 低音 + 独立伴奏轨里较可信的连续高音（贴合人声）
+所有处理在本机完成；不向游戏发送任何按键。模型权重在 assets/models/demucs。
+"""
+from __future__ import annotations
+import bisect
+import collections
+import json
+import math
+import os
+import re
+import shutil
+import tempfile
+import time
+import wave
+from pathlib import Path
+from typing import Any, Callable
+
+MODE_AUTO = "auto_chord"
+MODE_CONT = "continuous_high"
+MODES = (MODE_AUTO, MODE_CONT)
+TITLE_SUFFIX = {MODE_AUTO: "（自动和弦版）", MODE_CONT: "（连续原声高音版）"}
+
+class ArrangementError(RuntimeError):
+    pass
+
+
+def model_dir() -> Path:
+    from . import paths
+    return paths.resource_dir() / "assets" / "models" / "demucs"
+
+
+def available() -> tuple[bool, str]:
+    md = model_dir()
+    if not (md / "htdemucs.yaml").is_file() or not (md / "955717e8-8726e21a.th").is_file():
+        return False, "缺少人声分离模型文件（assets/models/demucs）"
+    try:
+        import torch  # noqa: F401
+        import demucs.api  # noqa: F401
+    except Exception as exc:
+        return False, "本机人声分离组件不可用：%s" % exc
+    return True, ""
+
+
+def _q(t: float) -> int:
+    return int(round(float(t) * 1000.0 / 125.0) * 125)
+
+
+def _sanitize(name: str) -> str:
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name or "")).strip(" .")
+    return (s[:120] or "未命名曲谱")
+
+
+def _write_mono_wav(path: str, tensor: Any, sr: int) -> None:
+    """把 Demucs 输出的 (channels, samples) torch.Tensor 写为 16-bit 单声道 WAV。"""
+    import numpy as np
+    arr = tensor.detach().cpu().numpy()
+    if arr.ndim == 2:
+        arr = arr.mean(axis=0)
+    arr = np.asarray(arr, dtype=np.float32)
+    peak = float(np.max(np.abs(arr))) if arr.size else 0.0
+    if peak > 0.98:
+        arr = arr * (0.98 / peak)
+    pcm = (arr * 32767.0).clip(-32768, 32767).astype("<i2")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(int(sr)); w.writeframes(pcm.tobytes())
+
+
+def separate_stems(audio_path: str, work_dir: Path, on_log: Callable[[str], None] | None = None) -> dict[str, str]:
+    """本机 Demucs 分离，返回 vocals/bass/other 的 WAV 路径；无需联网。"""
+    md = model_dir()
+    if not (md / "htdemucs.yaml").is_file() or not (md / "955717e8-8726e21a.th").is_file():
+        raise ArrangementError("缺少人声分离模型文件（assets/models/demucs），请重新安装完整版")
+    # 先加载 scipy/onnxruntime/pretty_midi，再导入 torch 与 numpy 兼容别名；避免冻结包中后置导入的递归问题。
+    try:
+        import scipy.signal as _ss  # noqa: F401
+        import scipy.signal.windows as _ssw  # noqa: F401
+        import scipy.ndimage as _snd  # noqa: F401
+    except Exception as exc:
+        raise ArrangementError("本地转谱组件 scipy 不可用：%s" % exc)
+    try:
+        # NumPy 2 的 pickle 兼容：torch 权重里引用旧模块名 numpy.core.multiarray；冻结环境需显式别名。
+        import sys as _sys
+        import numpy as _np
+        try:
+            import numpy._core.multiarray as _nma
+            import numpy._core.numeric as _nnu
+            _sys.modules.setdefault("numpy.core", _np._core)
+            _sys.modules.setdefault("numpy.core.multiarray", _nma)
+            _sys.modules.setdefault("numpy.core.numeric", _nnu)
+        except Exception:
+            pass
+        import torch
+        from demucs.api import Separator
+    except Exception as exc:
+        raise ArrangementError("人声分离组件不可用：%s" % exc)
+    try:
+        torch.set_num_threads(max(1, min(8, os.cpu_count() or 4)))
+    except Exception:
+        pass
+    if on_log:
+        on_log("[arrange] loading bundled Demucs htdemucs (offline, CPU)…")
+    try:
+        sep = Separator(model="htdemucs", repo=md, device="cpu", shifts=1, overlap=0.25, split=True, progress=False)
+        original, stems = sep.separate_audio_file(Path(audio_path))
+    except Exception as exc:
+        raise ArrangementError("人声分离失败：%s" % (str(exc) or type(exc).__name__))
+    out: dict[str, str] = {}
+    for name in ("vocals", "bass", "other"):
+        if name not in stems:
+            raise ArrangementError("人声分离未返回 %s 轨" % name)
+        p = str(work_dir / ("stem_%s.wav" % name))
+        _write_mono_wav(p, stems[name], int(sep.samplerate))
+        out[name] = p
+    if on_log:
+        on_log("[arrange] separated stems: vocals/bass/other @ %dHz" % int(sep.samplerate))
+    return out
+
+
+def _midi_for(stem_wav: str, mid_path: str, *, kind: str, on_log=None) -> Any:
+    from . import local_transcribe as LT
+    import pretty_midi
+    if kind == "vocals":
+        res = LT.transcribe_local(stem_wav, melodia_trick=False, on_log=on_log)
+    else:
+        res = LT.transcribe_local(stem_wav, onset_threshold=0.35, frame_threshold=0.25, minimum_note_length_ms=70.0, melodia_trick=False, on_log=on_log)
+    with open(mid_path, "wb") as f:
+        f.write(res["midi_bytes"])
+    return pretty_midi.PrettyMIDI(mid_path)
+
+
+def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None) -> tuple[list[tuple[int, int]], int]:
+    """人声轨 -> 单旋律（最高音线，max_poly=1）-> 合并 350ms 内同键碎音。"""
+    from m2s_skill import pipeline
+    out_sheet = str(work / (sheet_name + ".txt"))
+    pipeline.midi_to_sheet(mid_path, out_sheet, name=sheet_name, max_poly=1, want_preview=False)
+    raw = Path(out_sheet).read_bytes()
+    txt = raw.decode("utf-16") if raw[:2] == b"\xff\xfe" else raw.decode("utf-8-sig")
+    sheet = json.loads(txt)[0]
+    notes = sheet.get("songNotes") or []
+    out: list[tuple[int, int]] = []
+    last: dict[int, int] = {}
+    for n in notes:
+        k = int(str(n["key"]).split("Key")[-1]); t = int(n["time"])
+        if k in last and t - last[k] < 350:
+            continue
+        out.append((t, k)); last[k] = t
+    return out, len(notes)
+
+
+def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes: Any, mode: str, title: str, author: str, transcribed: str) -> tuple[list[tuple[int, int]], dict[str, Any]]:
+    vocal: list[tuple[int, int, str]] = [(t, k, "vocal") for t, k in vocal_raw]
+    pc2low = {0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6}
+    bass_rows: list[tuple[int, int, str]] = []
+    for n in sorted(bass_notes, key=lambda x: x.start):
+        if 28 <= int(n.pitch) <= 40:
+            k = pc2low.get((int(n.pitch) + 11) % 12)
+            if k is not None:
+                bass_rows.append((_q(n.start), k, "bass"))
+    def guard(rows: list[tuple[int, int, str]], priority: dict[str, int]) -> tuple[list[tuple[int, int, str]], dict[str, int]]:
+        out: list[tuple[int, int, str]] = []; last: dict[int, int] = {}; drop = collections.Counter()
+        for t, k, layer in sorted(rows, key=lambda x: (x[0], priority[x[2]])):
+            if k in last and t - last[k] < 300:
+                drop[layer] += 1; continue
+            out.append((t, k, layer)); last[k] = t
+        return out, dict(drop)
+    if mode == MODE_AUTO:
+        kept, drop = guard(vocal + bass_rows, {"vocal": 0, "bass": 1, "harmony": 2})
+        bass_kept = [(t, k) for t, k, layer in kept if layer == "bass"]
+        chord_map = {0: [9, 11], 1: [10, 12], 2: [11, 13], 3: [10, 12, 14], 4: [11, 13], 5: [12, 14]}
+        harmony: list[tuple[int, int, str]] = []; last_h = -10**9; hev = 0
+        for t, k in bass_kept:
+            if t - last_h >= 625:
+                for hk in chord_map.get(k, []):
+                    harmony.append((t, hk, "harmony"))
+                last_h = t; hev += 1
+        rows_b = sorted(kept + harmony, key=lambda x: (x[0], {"vocal": 0, "bass": 1, "harmony": 2}[x[2]]))
+        seen: set[tuple[int, int]] = set(); final: list[tuple[int, int]] = []
+        for t, k, layer in rows_b:
+            if (t, k) in seen: continue
+            seen.add((t, k)); final.append((t, k))
+        layers = dict(collections.Counter(l for t, k, l in kept)); layers["harmony"] = len(harmony)
+        stats = {"mode": mode, "layers": layers, "drop": drop, "harmony_events": hev, "harmony_notes": len(harmony)}
+    else:
+        pc2 = {5: 10, 7: 11, 9: 12, 11: 13, 0: 14}
+        high_rows: list[tuple[int, int, str]] = []
+        for n in sorted(other_notes, key=lambda x: x.start):
+            dur = float(n.end - n.start); vel = float(n.velocity) / 127.0
+            if dur < 0.13 or vel < 0.32:
+                continue
+            qm = int(n.pitch) + 11
+            while qm >= 86: qm -= 12
+            while qm < 77: qm += 12
+            k = pc2.get(qm % 12)
+            if k is not None:
+                high_rows.append((_q(n.start), k, "high"))
+        kept, drop = guard(vocal + high_rows + bass_rows, {"vocal": 0, "high": 1, "bass": 2})
+        final = [(t, k) for t, k, layer in kept]
+        stats = {"mode": mode, "layers": dict(collections.Counter(l for t, k, l in kept)), "drop": drop, "high_candidates": len(high_rows)}
+    out = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
+    song = [{"name": title, "author": author or "", "arrangedBy": "", "transcribedBy": transcribed or "Demucs 分轨 + Basic Pitch + 人声优先编排",
+             "permission": "", "isComposed": True, "bpm": 480, "bitsPerPage": 16, "pitchLevel": 0, "isEncrypted": False, "songNotes": out}]
+    stats["src_notes"] = len(vocal_raw) + len(bass_notes) + len(other_notes)
+    stats["out_notes"] = len(out)
+    stats["melody_total"] = len(vocal_raw)
+    stats["melody_kept"] = stats["layers"].get("vocal", 0)
+    stats["melody_rate"] = 100.0 * stats["melody_kept"] / max(1, stats["melody_total"])
+    return final, {"song": song, "stats": stats}
+
+
+def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author: str = "", transcribed: str = "", mode: str = MODE_AUTO,
+                 on_stage: Callable[[str], None] | None = None, on_progress: Callable[[Any, Any, Any], None] | None = None,
+                 on_log: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """完整的人声优先编曲；返回与 m2s_skill.pipeline.run 包络相近的 dict 供 worker 上报。"""
+    if mode not in MODES:
+        raise ArrangementError("不支持的编曲风格：%s" % mode)
+    ok, reason = available()
+    if not ok:
+        raise ArrangementError(reason)
+    t0 = time.time()
+    work = Path(tempfile.mkdtemp(prefix="sky-arrange-"))
+    try:
+        if on_stage: on_stage("正在分离人声、低音与伴奏（本机 Demucs，约需 1 分钟/首）…")
+        if on_progress: on_progress(0, 4, "人声分离准备中…")
+        stems = separate_stems(str(audio_path), work, on_log=on_log)
+        if on_progress: on_progress(1, 4, "正在提取人声主旋律…")
+        if on_stage: on_stage("正在提取人声主旋律（纯人声轨）…")
+        mid_v = str(work / "vocals.mid")
+        m_v = _midi_for(stems["vocals"], mid_v, kind="vocals", on_log=on_log)
+        vocal_raw, vocal_sheet_count = _vocal_notes(mid_v, work, "vocals", on_log=on_log)
+        if on_progress: on_progress(2, 4, "正在提取贝斯低音…")
+        if on_stage: on_stage("正在提取贝斯低音（独立低音轨）…")
+        m_b = _midi_for(stems["bass"], str(work / "bass.mid"), kind="bass", on_log=on_log)
+        bass_notes = list(m_b.instruments[0].notes) if m_b.instruments else []
+        other_notes: list[Any] = []
+        if mode == MODE_CONT:
+            if on_progress: on_progress(3, 4, "正在提取连续高音伴奏…")
+            if on_stage: on_stage("正在提取连续高音伴奏（独立伴奏轨）…")
+            m_o = _midi_for(stems["other"], str(work / "other.mid"), kind="other", on_log=on_log)
+            other_notes = list(m_o.instruments[0].notes) if m_o.instruments else []
+        if on_progress: on_progress(4, 4, "正在编排高音与低音层…")
+        if on_stage: on_stage("正在编排人声主旋律、低音与高音伴奏…")
+        base = _sanitize(name or Path(str(audio_path)).stem or "未命名曲谱")
+        title = base + TITLE_SUFFIX[mode]
+        final, built = _build_sheet(vocal_raw, bass_notes, other_notes, mode, title, author, transcribed)
+        out_dirp = Path(out_dir); out_dirp.mkdir(parents=True, exist_ok=True)
+        out_path = out_dirp / (title + ".txt")
+        payload = b"\xff\xfe" + json.dumps(built["song"], ensure_ascii=False).encode("utf-16le")
+        out_path.write_bytes(payload)
+        stats = built["stats"]
+        elapsed = round(time.time() - t0, 1)
+        durations = [float(n.start) for n in list(bass_notes)] + [float(n.end) for n in list(bass_notes)]
+        last_ms = final[-1][0] if final else 0
+        info = {"src": int(stats.get("src_notes", 0)), "bpm": 480.0, "transpose": 11, "pitch_level": 0,
+                "stat": {"exact": 0, "octave": 0, "snapped": 0, "merged": 0, "dropped": 0},
+                "melody": {"total": int(stats.get("melody_total", 0)), "kept": int(stats.get("melody_kept", 0)), "rate": float(stats.get("melody_rate", 0))},
+                "arrangement": stats}
+        notes = [(int(t), "1Key%d" % int(k)) for t, k in final]
+        report_lines = ["已生成光遇琴谱（人声优先编曲）：" + str(out_path), "", "编曲风格：" + ("自动和弦高音（推荐）" if mode == MODE_AUTO else "连续原声高音"),
+                        "原始音符 %d → 输出音符 %d" % (int(stats.get("src_notes", 0)), len(notes)),
+                        "分层：" + ", ".join("%s=%s" % (k, v) for k, v in stats.get("layers", {}).items()),
+                        "人声主旋律保留 %d/%d（%.1f%%）" % (stats.get("melody_kept", 0), stats.get("melody_total", 0), stats.get("melody_rate", 0)),
+                        "引擎：本机 Demucs 人声分离 + Basic Pitch ONNX + 人声优先编排（未上传云端）", "总耗时 %.1f 秒" % elapsed]
+        return {"out": str(out_path), "info": info, "notes": notes, "elapsed_s": elapsed, "report": "\n".join(report_lines), "preview": "",
+                "png": [], "png_skipped": True, "arrangement": stats, "verify": {"encoding": "UTF-16LE(BOM)", "noteCount": len(notes), "polyphony": max(collections.Counter(t for t, k in final).values()) if final else 0, "durationMs": last_ms}, "steps": []}
+    finally:
+        try: shutil.rmtree(work, ignore_errors=True)
+        except Exception: pass

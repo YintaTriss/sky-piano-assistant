@@ -1,0 +1,44 @@
+# Python / local env
+.venv/
+research_venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+
+# Build / release / research artifacts (never commit)
+build/
+buildprobe/
+dist/
+release/
+*.log
+*.zip
+*.7z
+*.mp4
+*.mkv
+*.m4a
+*.wav
+*.mp3
+*.flac
+*.onnx.data
+
+# User/private data
+*.bak
+*.tmp
+.private/
+.env
+.env.*
+*.key
+*.pem
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 维护者内部文档（验证日志、研究草稿、截图，不随源码仓库分发；单独随 release 归档）
+docs/

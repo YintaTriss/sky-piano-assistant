@@ -1,0 +1,15 @@
+* text=auto eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.txt text
+*.png binary
+*.jpg binary
+*.ico binary
+*.onnx binary
+*.th binary
+*.zip binary
+*.exe binary

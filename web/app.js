@@ -106,6 +106,7 @@
     autoNextHandled: false,
     autoAdvancing: false,
     audition: null,
+    auditionLoop: false,
     auditionLoading: false,
     auditionStartMs: 0,
     auditionDragging: false,
@@ -2389,6 +2390,8 @@
     shownMs = clampMs(shownMs, dur);
     if (btn) { btn.disabled = !active && (!!S.auditionLoading || engineActive || !!S.controlBusy); btn.classList.toggle('is-playing', sameAudition); btn.setAttribute('aria-pressed', sameAudition ? 'true' : 'false'); }
     var audIcon = $('audition-icon'); if (audIcon) { var wantIcon = sameAudition ? '#i-stop' : '#i-play'; if (audIcon.getAttribute('href') !== wantIcon) audIcon.setAttribute('href', wantIcon); }
+    var loopBtn = $('btn-audition-loop');
+    if (loopBtn) { loopBtn.classList.toggle('is-on', !!S.auditionLoop); loopBtn.setAttribute('aria-pressed', S.auditionLoop ? 'true' : 'false'); loopBtn.title = S.auditionLoop ? '循环播放：已开启，试听会一直循环当前曲目；再次点击关闭' : '循环播放：点击后试听会一直循环当前曲目，直到停止或切换'; }
     var kbP = $('keyboard-panel'), kbT = $('kb-tip');
     if (kbP) kbP.classList.toggle('is-playing', active || (isEngineActive(S.player && S.player.state)));
     if (kbT) { if (active) kbT.textContent = '试听原谱中 · 琴键随音符亮起'; else if (!isEngineActive(S.player && S.player.state)) kbT.textContent = '键位示意'; }
@@ -2426,7 +2429,7 @@
     var offset = clampMs(offsetMs, scoreDuration); if (offset >= scoreDuration - 40) offset = 0;
     var startAt = ctx.currentTime + 0.10;
     var firstIdx = 0; while (firstIdx < notes.length && Number(notes[firstIdx][0]) < offset - 2) firstIdx++;
-    var st = { ctx: ctx, master: master, notes: notes, idx: firstIdx, startAt: startAt, startOffsetMs: offset, durationMs: scoreDuration, endAt: startAt + Math.max(0, lastOffset - offset) / 1000 + 2.1, songId: String(data.id || S.selectedId || ''), title: data.title || '', nodes: [], timer: null, progressTimer: null, elapsedMs: offset };
+    var st = { ctx: ctx, master: master, notes: notes, idx: firstIdx, startAt: startAt, startOffsetMs: offset, durationMs: scoreDuration, endAt: startAt + Math.max(0, lastOffset - offset) / 1000 + 2.1, songId: String(data.id || S.selectedId || ''), title: data.title || '', nodes: [], timer: null, progressTimer: null, elapsedMs: offset, _offset: offset, passes: 0 };
     function schedulePianoNote(freq, when, peak) {
       var ring = 1.65; var env = ctx.createGain(); env.connect(master);
       env.gain.setValueAtTime(0.0001, when); env.gain.exponentialRampToValueAtTime(peak, when + 0.012); env.gain.exponentialRampToValueAtTime(peak * 0.42, when + 0.16); env.gain.exponentialRampToValueAtTime(0.0001, when + ring);
@@ -2434,17 +2437,35 @@
       for (var h = 0; h < partials.length; h++) { var osc = ctx.createOscillator(); osc.type = partials[h][2]; osc.frequency.setValueAtTime(freq * partials[h][0], when); var hg = ctx.createGain(); hg.gain.value = partials[h][1]; osc.connect(hg); hg.connect(env); osc.start(when); osc.stop(when + ring + 0.05); st.nodes.push(osc); }
     }
     function pumpAudition() {
-      if (S.audition !== st) return; var now = ctx.currentTime;
-      while (st.idx < notes.length && st.startAt + (Number(notes[st.idx][0]) - offset) / 1000 <= now + 0.38) {
-        var item = notes[st.idx++]; var freq = AUDITION_FREQ[item[1]]; if (freq) { var rel = Math.max(0, Number(item[0]) - offset) / 1000; var when = Math.max(st.startAt + rel, now + 0.008); schedulePianoNote(freq, when, 0.12); }
+      if (S.audition !== st) return; var now = ctx.currentTime; var off0 = Number(st._offset) || 0;
+      while (st.idx < notes.length && st.startAt + (Number(notes[st.idx][0]) - off0) / 1000 <= now + 0.38) {
+        var item = notes[st.idx++]; var freq = AUDITION_FREQ[item[1]]; if (freq) { var rel = Math.max(0, Number(item[0]) - off0) / 1000; var when = Math.max(st.startAt + rel, now + 0.008); schedulePianoNote(freq, when, 0.12); }
       }
-      st.elapsedMs = Math.max(offset, Math.min(scoreDuration, offset + Math.max(0, (now - st.startAt) * 1000)));
-      if (st.idx >= notes.length && now >= st.endAt) { stopAudition(true, true); toast('原谱试听结束（共 ' + formatPlayTime(scoreDuration) + '，未向游戏发送按键）', 'info', { ttl: 2400 }); }
+      st.elapsedMs = Math.max(off0, Math.min(scoreDuration, off0 + Math.max(0, (now - st.startAt) * 1000)));
+      if (st.idx >= notes.length) {
+        if (S.auditionLoop) {
+          var restartAt = st.startAt + Math.max(0, lastOffset - off0) / 1000 + 0.35;
+          if (now >= restartAt) {
+            st.passes = (st.passes || 0) + 1; st._offset = 0; st.idx = 0; st.startOffsetMs = 0; st.nodes = []; st.startAt = ctx.currentTime + 0.02; st.elapsedMs = 0;
+            st.endAt = st.startAt + Math.max(0, lastOffset) / 1000 + 2.1;
+            if (S.audition === st) S.auditionStartMs = 0;
+            return;
+          }
+        } else if (now >= st.endAt) {
+          stopAudition(true, true); toast('原谱试听结束（共 ' + formatPlayTime(scoreDuration) + '，未向游戏发送按键）', 'info', { ttl: 2400 });
+        }
+      }
     }
     S.audition = st; S.auditionStartMs = offset; S.auditionDragging = false;
     st.timer = setInterval(pumpAudition, 40); st.progressTimer = setInterval(function () { if (S.audition === st && !S.auditionDragging) updateAuditionUI(); }, 180);
     pumpAudition(); updateAuditionUI();
     try { updatePlayerDisplay(); } catch (e) {}
+  }
+  function toggleAuditionLoop() {
+    S.auditionLoop = !S.auditionLoop;
+    try { localStorage.setItem('sky.auditionLoop', S.auditionLoop ? '1' : '0'); } catch (e) {}
+    updateAuditionUI();
+    toast(S.auditionLoop ? '试听循环播放：已开启，会一直循环当前曲目，直到停止或切换' : '试听循环播放：已关闭，试听完自动停止', 'info', { ttl: 2600 });
   }
   async function toggleAudition() {
     if (S.audition) {
@@ -2890,6 +2911,7 @@
     if (instArrCb) instArrCb.addEventListener('change', function () { if (instArrCb.checked && vocalArrCb) vocalArrCb.checked = false; syncArrangementUI(); });
     var auditBtn = $('btn-audition');
     if (auditBtn) auditBtn.addEventListener('click', function () { toggleAudition(); });
+    var audLoopBtn = $('btn-audition-loop'); if (audLoopBtn) audLoopBtn.addEventListener('click', toggleAuditionLoop);
     var audSeekEl = $('audition-seek');
     if (audSeekEl) {
       audSeekEl.addEventListener('input', function () { S.auditionDragging = true; S.auditionDragMs = Number(audSeekEl.value) || 0; updateAuditionUI(); });
@@ -2916,6 +2938,7 @@
 
   async function init() {
     S.pickBusy = false;
+    try { S.auditionLoop = localStorage.getItem('sky.auditionLoop') === '1'; } catch (e) { S.auditionLoop = false; }
     S.keyEls = qsa('#sky-keyboard .key');
     initSteppers();
     applyRequestPrefs();

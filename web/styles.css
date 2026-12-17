@@ -1213,3 +1213,20 @@ code { font-family: var(--font-mono); }
 .play-opt-note { font-style: normal; font-size: 9.5px; font-weight: 600; color: #7e8fb2; margin-left: 3px; }
 .play-advanced-row .play-mode-desc { white-space: normal; line-height: 1.45; font-size: 9.8px; }
 .play-diag { margin: 0 0 7px; padding: 0 2px; font-size: 9.8px; color: #7082a5; line-height: 1.45; font-variant-numeric: tabular-nums; }
+
+/* 试听循环：小按钮，悬停提示由 title 提供 */
+.audition-row { display: flex; align-items: center; gap: 6px; }
+.audition-row .btn-audition { flex: 1; width: auto; min-width: 0; }
+.btn-audition-loop { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(90, 124, 255, .25); background: rgba(247, 250, 255, .96); color: #7184ae; cursor: pointer; transition: color .18s, background .18s, border-color .18s, box-shadow .18s, transform .18s; }
+.btn-audition-loop .icon { width: 14px; height: 14px; }
+.btn-audition-loop:hover { color: #4767e8; border-color: rgba(90, 124, 255, .55); background: #fff; transform: translateY(-1px); }
+.btn-audition-loop.is-on { color: #fff; border-color: transparent; background: linear-gradient(135deg, #57c8ff, #6f88ff 55%, #8863ff); box-shadow: 0 6px 14px -8px rgba(90, 120, 255, .75); }
+.btn-audition-loop:focus-visible { outline: 2px solid rgba(90, 124, 255, .55); outline-offset: 2px; }
+
+/* 选中曲目后的演奏台：整张卡片作为单一纵向滚动容器，底部设置展开只会增加滚动内容，不会压缩上方曲目信息/琴键区 */
+.player-card.has-detail { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: rgba(100, 125, 180, .32) transparent; overscroll-behavior: contain; }
+.player-card.has-detail::-webkit-scrollbar { width: 8px; height: 8px; }
+.player-card.has-detail::-webkit-scrollbar-track { background: transparent; }
+.player-card.has-detail::-webkit-scrollbar-thumb { background: rgba(100, 125, 180, .32); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+.player-card.has-detail .player-detail { flex: none; min-height: 0; }
+.player-card.has-detail .pd-scroll { flex: none; min-height: auto; overflow: visible; }

@@ -375,14 +375,19 @@ def hit_test(x: Any, y: Any) -> str | None:
     return None
 
 
-def compute_view(snapshot: PlayerSnapshot | None, *, dismissed: bool = False) -> OverlayView:
-    """根据快照计算展示模型：仅 playing/paused 且未被用户点“×”隐藏时可见。"""
+def compute_view(snapshot: PlayerSnapshot | None, *, dismissed: bool = False, show_idle: bool = False) -> OverlayView:
+    """根据快照计算展示模型。
+
+    纯函数默认只在 playing/paused 显示；OverlayBar 传入 show_idle=True，
+    这样用户在设置里开启悬浮条后即使还没开始演奏也能立刻看到它（就绪/已停止）。
+    点“×”隐藏后 dismissed=True 保持隐藏，直到下一轮新的播放开始。
+    """
     if snapshot is None:
         return OverlayView(visible=False, state="", status_text="就绪", title="Sky弹琴助手")
     state = normalize_state(snapshot.state)
     active = state in ACTIVE_STATES
     status_text = STATE_LABELS.get(state, "就绪")
-    display_title = truncate_title(snapshot.title) or "未命名曲目"
+    display_title = truncate_title(snapshot.title) or ("Sky弹琴助手" if show_idle and not active else "未命名曲目")
     duration = _coerce_ms(snapshot.duration_ms)
     position = _coerce_ms(snapshot.position_ms)
     if duration > 0:
@@ -392,7 +397,7 @@ def compute_view(snapshot: PlayerSnapshot | None, *, dismissed: bool = False) ->
     time_text = "%s / %s" % (format_time(elapsed), format_time(duration))
     pause_command = pause_command_for_state(state) if active else None
     return OverlayView(
-        visible=bool(active and not dismissed),
+        visible=bool((active or show_idle) and not dismissed),
         state=state,
         status_text=status_text,
         title=display_title,
@@ -1418,9 +1423,12 @@ class OverlayBar:
             self._snapshot = snapshot
             self._last_success_at = now
             self._last_poll_error = None
-        if snapshot.state not in ACTIVE_STATES:
-            self._dismissed = False  # 一轮演奏结束后，下次开始重新自动显示
-        self._apply_view(compute_view(snapshot, dismissed=self._dismissed))
+        # 新的播放/暂停会话开始时，重新自动显示（即使用户上一轮点过 × 隐藏）。
+        prev_state = getattr(self, "_last_active_state", None)
+        self._last_active_state = snapshot.state
+        if snapshot.state in ACTIVE_STATES and prev_state not in ACTIVE_STATES:
+            self._dismissed = False
+        self._apply_view(compute_view(snapshot, dismissed=self._dismissed, show_idle=True))
 
     def _on_poll_failure(self) -> None:
         now = time.monotonic()

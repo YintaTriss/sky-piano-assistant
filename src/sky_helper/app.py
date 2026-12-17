@@ -476,10 +476,13 @@ def main(argv: list[str] | None = None) -> None:
                 bar = OverlayBar(url)
                 if bar.start():
                     overlay = bar
+                    _log("overlay started: hwnd=%s" % getattr(bar, "hwnd", None))
                 else:
+                    _log("overlay start failed: %s" % (getattr(bar, "last_error", "") or "unknown"))
                     try: ctrl._set_notice("透明悬浮控制条创建失败：%s" % (getattr(bar, "last_error", "") or "当前系统不支持叠加窗口"), "warn")
                     except Exception: pass
             elif not enabled and overlay is not None:
+                _log("overlay stopping")
                 try: overlay.stop()
                 except Exception: pass
                 overlay = None

@@ -181,18 +181,18 @@ def test_jobs_busy_and_new_job_replaces_finished(user_dir, tmp_path):
     jobs.shutdown()
 
 
-SHARE_TEXT = "【纯享歌单｜“你对我说的情话，像转瞬即逝的烟花”｜【把回忆拼好给你】】 https://www.bilibili.com/video/BV1jz4368EhV/?share_source=copy_web&vd_source=example_vd_source"
+SHARE_TEXT = "【测试歌单｜示例标题｜【示例曲目】】 https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=example_vd_source"
 
 
 def test_extract_url_from_share_text():
-    assert extract_url(SHARE_TEXT) == "https://www.bilibili.com/video/BV1jz4368EhV/?share_source=copy_web&vd_source=example_vd_source"
+    assert extract_url(SHARE_TEXT) == "https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=example_vd_source"
     # 短链 + 结尾中文标点/书名号应被去掉
     assert extract_url("【标题】 https://b23.tv/AbCdEf1 快来看") == "https://b23.tv/AbCdEf1"
     assert extract_url("看看这个 https://www.bilibili.com/video/BV1xx/?p=2。") == "https://www.bilibili.com/video/BV1xx/?p=2"
     assert extract_url("（https://youtu.be/dQw4w9WgXcQ）") == "https://youtu.be/dQw4w9WgXcQ"
     # 复制打开的抖音分享文案（链接在中间）
     assert extract_url("7.42 复制打开抖音，看看【某某的作品】 https://v.douyin.com/iAbCdEf/ 复制此链接") == "https://v.douyin.com/iAbCdEf/"
-    assert extract_url("https://www.bilibili.com/video/BV1jz4368EhV/?share_source=copy_web&vd_source=example_vd_source") == "https://www.bilibili.com/video/BV1jz4368EhV/?share_source=copy_web&vd_source=example_vd_source"
+    assert extract_url("https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=example_vd_source") == "https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=example_vd_source"
     assert extract_url("C:/Users/example/Music/歌.mp3") is None
     assert extract_url("普通文字没有链接") is None
     assert extract_url("") is None and extract_url(None) is None
@@ -201,13 +201,13 @@ def test_extract_url_from_share_text():
 
 def test_normalize_request_share_text_url():
     out = normalize_request({"source": SHARE_TEXT})
-    assert out["source"] == "https://www.bilibili.com/video/BV1jz4368EhV/?share_source=copy_web&vd_source=example_vd_source"
+    assert out["source"] == "https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=example_vd_source"
     # 带标题的分享文案仍然接受曲名等其它选项
-    out2 = normalize_request({"source": SHARE_TEXT, "name": "把回忆拼好给你", "author": "测试", "pianoOnly": True})
-    assert out2["name"] == "把回忆拼好给你" and out2["instruments"] == ["acoustic_piano"]
+    out2 = normalize_request({"source": SHARE_TEXT, "name": "示例曲目", "author": "测试", "pianoOnly": True})
+    assert out2["name"] == "示例曲目" and out2["instruments"] == ["acoustic_piano"]
     # 引号包裹的分享文案也可识别
     out3 = normalize_request({"source": "\"" + SHARE_TEXT + "\""})
-    assert out3["source"].startswith("https://www.bilibili.com/video/BV1jz4368EhV/")
+    assert out3["source"].startswith("https://www.bilibili.com/video/BV1TestExample/")
 
 
 def test_normalize_request_unknown_text_still_reports_file_not_found():

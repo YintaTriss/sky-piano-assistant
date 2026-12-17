@@ -31,8 +31,8 @@ _URL_TRAILING_CHARS = ".,;:!?)]}>，。；：！？、）】」』》〉”’"
 def extract_url(text: Any) -> str | None:
     """从任意文本中提取第一个 http(s) 链接；没有则返回 None。
 
-    例：'【纯享歌单｜…】 https://www.bilibili.com/video/BVxxxxxxxxxx/?share_source=copy_web&vd_source=…'
-    → 'https://www.bilibili.com/video/BV1jz4368EhV/?share_source=copy_web&vd_source=…'
+    例：'【测试歌单｜…】 https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=…'
+    → 'https://www.bilibili.com/video/BV1TestExample/?share_source=copy_web&vd_source=…'
     """
     if text is None:
         return None

@@ -1750,6 +1750,30 @@
       refreshLibrary({ preserveScroll: true });
     }
   }
+  async function refreshGpuBridgeStatus(showToast) {
+    var el = $('gpu-bridge-desc'); if (!el) return;
+    try {
+      var b = await request('/api/bootstrap', { timeout: 20000 });
+      var g = (b && b.engine && b.engine.gpu) || {}; var ext = g.external || {};
+      if (ext.available) {
+        el.textContent = '已检测到外部官方 CUDA 环境：' + (ext.name || ext.python || 'NVIDIA GPU') + '。下次分离自动优先使用 GPU，失败仍会自动回退 CPU。';
+      } else if (ext.python || ext.candidates && ext.candidates.length) {
+        el.textContent = '当前为 CPU 16 线程模式；未检测到可用的外部 CUDA 环境。可选：点“安装 GPU 环境”，脚本会在本机独立位置创建环境并从 PyTorch 官方源下载（数 GB，不影响本体）；不安装继续用 CPU。';
+      } else {
+        el.textContent = '当前为 CPU 16 线程模式；外部 CUDA 环境未安装。可选点“安装 GPU 环境”使用官方源配置，不安装继续用 CPU。';
+      }
+      if (showToast) toast(ext.available ? '已检测到可用的外部 GPU 环境' : '未检测到可用的外部 CUDA 环境，继续使用 CPU', ext.available ? 'success' : 'info', { ttl: 3000 });
+    } catch (err) { el.textContent = 'GPU 状态检测失败（不影响 CPU 扒谱）：' + (err && err.message ? err.message : err); }
+  }
+  async function launchGpuBridgeSetup() {
+    var btn = $('btn-gpu-setup'); if (btn) btn.disabled = true;
+    try {
+      var r = await request('/api/gpu/setup', { method: 'POST', json: {}, timeout: 15000 });
+      if (!r.ok) throw apiError(r, '启动安装脚本失败');
+      toast(r.message || '已打开 GPU 环境安装窗口', 'info', { ttl: 5200 });
+    } catch (err) { toast('启动 GPU 环境安装失败：' + (err && err.message ? err.message : err), 'error'); }
+    finally { if (btn) btn.disabled = false; }
+  }
   function formatLongDuration(ms) {
     var s = Math.max(0, Math.round((Number(ms) || 0) / 1000)); var m = Math.floor(s / 60); var r = s % 60;
     return m + ' 分 ' + (r < 10 ? '0' : '') + r + ' 秒';
@@ -3027,6 +3051,9 @@
     }
 
     var editBtn = $('btn-edit-song'); if (editBtn) editBtn.addEventListener('click', openEditMeta);
+    var gpuReBtn = $('btn-gpu-recheck'); if (gpuReBtn) gpuReBtn.addEventListener('click', function () { refreshGpuBridgeStatus(true); });
+    var gpuSetupBtn = $('btn-gpu-setup'); if (gpuSetupBtn) gpuSetupBtn.addEventListener('click', launchGpuBridgeSetup);
+    setTimeout(function () { refreshGpuBridgeStatus(false); }, 700);
     var laCut = $('long-audio-cut'); if (laCut) laCut.addEventListener('click', function () { resubmitLongAudio({ autoClipLong: true }); });
     var laWhole = $('long-audio-whole'); if (laWhole) laWhole.addEventListener('click', function () { resubmitLongAudio({ allowLongArrangement: true }); });
     var laCancel = $('long-audio-cancel'); if (laCancel) laCancel.addEventListener('click', closeLongAudioDialog);

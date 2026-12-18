@@ -212,6 +212,7 @@ def make_handler() -> type:
                     "/api/library/meta": ctrl.update_library_meta,
                     "/api/open": ctrl.open_path,
                     "/api/open-url": ctrl.open_url,
+                    "/api/gpu/setup": ctrl.setup_gpu_bridge,
                     "/api/player/seek": ctrl.seek,
                 }
                 if path in routes:

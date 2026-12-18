@@ -201,6 +201,11 @@
                 </div>
               </div>
             </div>
+            <div class="option-card gpu-pack-card" id="gpu-bridge-card">
+              <span class="option-ico tint-sky" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+              <span class="option-copy"><span class="option-title">GPU 加速（轻量桥接，可选）</span><span class="option-desc" id="gpu-bridge-desc">正在检测外部 CUDA 环境…</span></span>
+              <span class="gpu-bridge-actions"><button type="button" class="btn btn-soft gpu-mini-btn" id="btn-gpu-recheck" title="重新检测外部 GPU 环境">重新检测</button><button type="button" class="btn btn-soft gpu-mini-btn primary" id="btn-gpu-setup" title="弹出独立 PowerShell 窗口，用官方 CUDA Python 环境安装脚本配置（需自备 Python 3.13 与 NVIDIA 显卡）">安装 GPU 环境</button></span>
+            </div>
             <label class="option-card" for="opt-preview" id="card-preview">
               <input type="checkbox" class="switch-input" id="opt-preview">
               <span class="option-ico tint-violet" aria-hidden="true"><svg class="icon"><use href="#i-file-text"/></svg></span>

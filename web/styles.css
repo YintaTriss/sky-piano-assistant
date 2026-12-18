@@ -1278,3 +1278,9 @@ code { font-family: var(--font-mono); }
 .gpu-pack-card { cursor: default; align-items: center; }
 .gpu-pack-link { flex: none; margin-left: 6px; white-space: nowrap; }
 @media (max-width: 720px) { .gpu-pack-card { flex-wrap: wrap; } .gpu-pack-link { margin-left: 36px; } }
+
+.gpu-bridge-actions { flex: none; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.gpu-mini-btn { height: 28px; padding: 0 10px; font-size: 10.5px; border-radius: 9px; }
+.gpu-mini-btn.primary { color: #fff; border-color: transparent; background: linear-gradient(120deg, #39b7ff, #627fff 55%, #8a6cff); }
+.gpu-mini-btn:disabled { opacity: .55; cursor: default; }
+@media (max-width: 720px) { .gpu-pack-card { flex-wrap: wrap; } .gpu-bridge-actions { margin-left: 36px; } }

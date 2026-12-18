@@ -763,6 +763,30 @@ class AppController:
             pass
 
     # ------------------------------------------------------------------ 文件/对话框
+    def setup_gpu_bridge(self, body: Any = None) -> dict[str, Any]:
+        """在独立 PowerShell 窗口运行轻量 GPU 环境安装脚本（用户自选；不改本体、不影响当前任务）。"""
+        import sys as _sys
+        from pathlib import Path as _Path
+        cands = []
+        try:
+            if getattr(_sys, 'frozen', False):
+                cands.append(_Path(_sys.executable).resolve().parent / 'setup_gpu_bridge.ps1')
+            else:
+                cands.append(paths.resource_dir() / 'scripts' / 'setup_gpu_bridge.ps1')
+                cands.append(paths.resource_dir().parent / 'scripts' / 'setup_gpu_bridge.ps1')
+        except Exception:
+            pass
+        cands.append(_Path(__file__).resolve().parents[2] / 'scripts' / 'setup_gpu_bridge.ps1')
+        script = next((p for p in cands if p.is_file()), None)
+        if script is None:
+            return _err('NOT_FOUND', '未找到 setup_gpu_bridge.ps1 安装脚本，请重新解压完整安装包')
+        try:
+            flags = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0)
+            subprocess.Popen(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)], creationflags=flags)
+        except Exception as exc:
+            return _err('INTERNAL', '启动 GPU 环境安装脚本失败：%s' % exc)
+        return {'ok': True, 'message': '已打开安装窗口；按窗口提示等待下载与验证完成，完成后重启助手即可。'}
+
     def open_url(self, body: Any = None) -> dict[str, Any]:
         """打开外部下载页（仅允许 http/https；GPU 扩展包只保存链接，不打包进本体）。"""
         body = body if isinstance(body, dict) else {}

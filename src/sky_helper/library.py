@@ -357,9 +357,14 @@ class Library:
                 ordered = [r for r in ordered if _matches(r)]
             saved = self._orders.get(scope_norm) or []
             if saved:
+                # 用户拖动保存过的曲目保持自定义顺序；新导入/新出现的曲目不属于旧排序，
+                # 必须排在最前面（按默认顺序），否则新扒的谱会被旧 order 文件挤到 1500+ 首的末尾，
+                # 造成“全部里找不到，只在按默认排序的我的曲谱里出现”的假丢失。
                 pos = {rid: i for i, rid in enumerate(saved)}
-                base_pos = {r.id: i for i, r in enumerate(ordered)}
-                ordered = sorted(ordered, key=lambda r: (pos.get(r.id, len(saved) + base_pos[r.id]), base_pos[r.id]))
+                fresh = [r for r in ordered if r.id not in pos]
+                known = [r for r in ordered if r.id in pos]
+                known.sort(key=lambda r: pos[r.id])
+                ordered = fresh + known
             return [self._item_locked(r) for r in ordered]
 
     def counts(self) -> dict[str, int]:

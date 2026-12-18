@@ -141,6 +141,7 @@ class AppController:
             "hotkeys": {"start": "F5", "pause": "F6", "stop": "F7"},
             "library": self._counts(),
             "engine": {"cloudLimitMinutes": 15, "local": local_info, "gpu": _gpu_info},
+            "gpuPackUrl": "https://github.com/YintaTriss/sky-piano-assistant/releases/tag/v1.0.0",
             "backgroundPlay": bool(self._background_play),
             "sameKeyGuard": str(self._same_key_guard),
             "sameKeyGuardMs": 300,
@@ -760,6 +761,19 @@ class AppController:
             pass
 
     # ------------------------------------------------------------------ 文件/对话框
+    def open_url(self, body: Any = None) -> dict[str, Any]:
+        """打开外部下载页（仅允许 http/https；GPU 扩展包只保存链接，不打包进本体）。"""
+        body = body if isinstance(body, dict) else {}
+        url = str(body.get("url") or "").strip()
+        if not (url.startswith("https://") or url.startswith("http://")):
+            return _err("BAD_REQUEST", "只允许打开 http/https 链接")
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception as exc:
+            return _err("INTERNAL", "打开下载页失败：%s" % exc)
+        return {"ok": True, "url": url}
+
     def open_path(self, body: Any) -> dict[str, Any]:
         if not isinstance(body, dict):
             return _err("BAD_REQUEST", "请求格式不正确")

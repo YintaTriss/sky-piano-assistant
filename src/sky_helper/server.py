@@ -211,6 +211,7 @@ def make_handler() -> type:
                     "/api/library/order": ctrl.reorder_library,
                     "/api/library/meta": ctrl.update_library_meta,
                     "/api/open": ctrl.open_path,
+                    "/api/open-url": ctrl.open_url,
                     "/api/player/seek": ctrl.seek,
                 }
                 if path in routes:

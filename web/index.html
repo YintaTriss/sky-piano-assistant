@@ -201,6 +201,11 @@
                 </div>
               </div>
             </div>
+            <div class="option-card gpu-pack-card" id="gpu-pack-card">
+              <span class="option-ico tint-blue" aria-hidden="true"><svg class="icon"><use href="#i-music"/></svg></span>
+              <span class="option-copy"><span class="option-title">GPU 加速扩展包<span class="option-title-note">（可选，不装也能用）</span></span><span class="option-desc" id="gpu-pack-desc">本体默认用 CPU 16 线程；有 NVIDIA 显卡的用户可按需单独下载安装扩展包，自动启用 CUDA 加速，无显卡/安装失败自动回退 CPU。扩展包仅保存下载链接，不占本体体积。</span></span>
+              <button type="button" class="btn btn-soft gpu-pack-link" id="btn-gpu-pack-link">打开下载页</button>
+            </div>
             <label class="option-card" for="opt-preview" id="card-preview">
               <input type="checkbox" class="switch-input" id="opt-preview">
               <span class="option-ico tint-violet" aria-hidden="true"><svg class="icon"><use href="#i-file-text"/></svg></span>
@@ -634,6 +639,23 @@
   </div>
 </div>
 
+<!-- 超长音频选择弹窗 -->
+<div class="meta-modal-backdrop" id="long-audio-modal" hidden>
+  <div class="meta-modal-card" role="dialog" aria-modal="true" aria-labelledby="long-audio-title" style="width:min(500px,94vw)">
+    <h3 id="long-audio-title">这段音频有点长，要先帮你剪成单曲吗？</h3>
+    <p class="long-audio-desc">检测到音频时长约 <strong id="long-audio-duration">—</strong>，超过单曲建议长度 12 分钟。</p>
+    <div class="long-audio-warning">超长视频，串烧目前扒谱效果无法保证。</div>
+    <ul class="long-audio-notes">
+      <li><strong>单曲循环很久的歌单：</strong>可以点“让软件帮我剪成单曲”，软件会自动跳过前奏静音、截取约 4 分钟的单曲片段再扒谱。</li>
+      <li><strong>串烧 / 多首纯享合集：</strong>软件只能从整段里截取其中一段，可能不是你要的那一首，效果无法保证；建议先手动剪出目标单曲的 3–6 分钟片段，再用本地音频导入。</li>
+    </ul>
+    <div class="meta-modal-actions long-audio-actions">
+      <button type="button" class="meta-btn" id="long-audio-whole" title="仍然整段编曲，效果无法保证">仍然整段继续</button>
+      <button type="button" class="meta-btn" id="long-audio-cancel">先不剪，我自己处理</button>
+      <button type="button" class="meta-btn primary" id="long-audio-cut">让软件帮我剪成单曲</button>
+    </div>
+  </div>
+</div>
 <!-- 编辑曲目信息弹窗 -->
 <div class="meta-modal-backdrop" id="meta-modal" hidden>
   <div class="meta-modal-card" role="dialog" aria-modal="true" aria-labelledby="meta-modal-title">

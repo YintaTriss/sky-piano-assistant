@@ -193,6 +193,8 @@ def normalize_request(req: Any) -> dict[str, Any]:
         "alwaysLocal": always_local,
         "arrangement": arrangement,
         "arrangementDensity": arrangement_density,
+        "autoClipLong": _as_bool(req.get("autoClipLong")),
+        "allowLongArrangement": _as_bool(req.get("allowLongArrangement")),
     }
 
 
@@ -358,6 +360,10 @@ class TranscriptionJobs:
                 "hints": [str(h) for h in (ev.get("hints") or []) if h],
                 "detail": str(ev.get("detail") or ""),
             }
+            if ev.get("code"):
+                err["code"] = str(ev.get("code"))
+            if ev.get("durationMs") is not None:
+                err["durationMs"] = ev.get("durationMs")
             return None, err
         return None, None
 

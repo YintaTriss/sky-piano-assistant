@@ -98,6 +98,8 @@
     },
     songCache: new Map(),
     selectedId: null,
+    lastJobReq: null,
+    gpuPackUrl: 'https://github.com/YintaTriss/sky-piano-assistant/releases/tag/v1.0.0',
     selectionPending: null,
     selectionChangedAt: 0,
     lastResult: null,
@@ -895,6 +897,7 @@
       return;
     }
     clearSourceError();
+    S.lastJobReq = Object.assign({}, req);
     S.submitting = true;
     syncTranscribeButtons();
     try {
@@ -970,7 +973,9 @@
       error = {
         message: String(raw.error.message || '扒谱失败'),
         hints: Array.isArray(raw.error.hints) ? raw.error.hints.map(function (x) { return String(x); }) : [],
-        detail: raw.error.detail !== null && raw.error.detail !== undefined ? String(raw.error.detail) : ''
+        detail: raw.error.detail !== null && raw.error.detail !== undefined ? String(raw.error.detail) : '',
+        code: raw.error.code ? String(raw.error.code) : '',
+        durationMs: raw.error.durationMs !== undefined && raw.error.durationMs !== null ? Number(raw.error.durationMs) : null
       };
     }
     return {
@@ -1070,8 +1075,9 @@
       var justFailed = structureChanged && (prevState === 'running' || meta.freshlySubmitted);
       if (structureChanged) renderErrorCard(S.job);
       if (justFailed) {
-        var emsg = (S.job.error && S.job.error.message) || '未知错误';
-        toast('扒谱没有成功：' + emsg, 'error', { ttl: 5200 });
+        var jerr = S.job.error || {};
+        if (jerr.code === 'LONG_AUDIO') { openLongAudioDialog(jerr); }
+        else { toast('扒谱没有成功：' + (jerr.message || '未知错误'), 'error', { ttl: 5200 }); }
       }
       syncTranscribeButtons();
       return;
@@ -1743,6 +1749,33 @@
       toast('保存曲目顺序失败：' + (err && err.message ? err.message : err), 'error');
       refreshLibrary({ preserveScroll: true });
     }
+  }
+  function formatLongDuration(ms) {
+    var s = Math.max(0, Math.round((Number(ms) || 0) / 1000)); var m = Math.floor(s / 60); var r = s % 60;
+    return m + ' 分 ' + (r < 10 ? '0' : '') + r + ' 秒';
+  }
+  function openLongAudioDialog(err) {
+    var m = $('long-audio-modal'), d = $('long-audio-duration'); if (!m) return;
+    if (d) d.textContent = formatLongDuration(err && err.durationMs);
+    m.hidden = false; S.longAudioOpen = true;
+  }
+  function closeLongAudioDialog() { var m = $('long-audio-modal'); if (m) m.hidden = true; S.longAudioOpen = false; }
+  async function resubmitLongAudio(flags) {
+    var base = S.lastJobReq; if (!base || S.submitting) return;
+    var req = Object.assign({}, base, flags); closeLongAudioDialog(); S.submitting = true; syncTranscribeButtons();
+    try {
+      var data = await request('/api/transcribe', { method: 'POST', body: req, timeout: 20000 });
+      if (!data.ok) throw apiError(data, '提交扒谱任务失败');
+      S.submitting = false; S.cancelling = false; S.logsOpen = false; S.lastLogsText = ''; S.lastJobId = null; S.jobPhase = 'idle';
+      applyJob(data.job || null, { freshlySubmitted: true }); scheduleJobPoll(330); scrollRailIntoView();
+      toast(flags.autoClipLong ? '已选择自动剪成单曲并重新开始扒谱' : '已选择仍然整段继续，超长视频/串烧效果无法保证', 'info', { ttl: 3600 });
+    } catch (err) { S.submitting = false; toast('重新提交失败：' + (err && err.message ? err.message : err), 'error'); syncTranscribeButtons(); pollJobNow(); }
+  }
+  async function openGpuPackPage() {
+    var url = S.gpuPackUrl;
+    try { var b = await request('/api/bootstrap', { timeout: 9000 }); if (b && b.gpuPackUrl) { url = String(b.gpuPackUrl); S.gpuPackUrl = url; } } catch (e) {}
+    try { var r = await request('/api/open-url', { method: 'POST', json: { url: url }, timeout: 12000 }); if (!r.ok) throw apiError(r, '打开下载页失败'); }
+    catch (err) { toast('打开下载页失败：' + (err && err.message ? err.message : err), 'error'); }
   }
   function openEditMeta() {
     var song = getSelectedSong(); if (!song) { toast('请先选择一首曲谱', 'warn'); return; }
@@ -3000,6 +3033,10 @@
     }
 
     var editBtn = $('btn-edit-song'); if (editBtn) editBtn.addEventListener('click', openEditMeta);
+    var laCut = $('long-audio-cut'); if (laCut) laCut.addEventListener('click', function () { resubmitLongAudio({ autoClipLong: true }); });
+    var laWhole = $('long-audio-whole'); if (laWhole) laWhole.addEventListener('click', function () { resubmitLongAudio({ allowLongArrangement: true }); });
+    var laCancel = $('long-audio-cancel'); if (laCancel) laCancel.addEventListener('click', closeLongAudioDialog);
+    var gpuLinkBtn = $('btn-gpu-pack-link'); if (gpuLinkBtn) gpuLinkBtn.addEventListener('click', openGpuPackPage);
     var metaCancel = $('meta-edit-cancel'); if (metaCancel) metaCancel.addEventListener('click', closeEditMeta);
     var metaSave = $('meta-edit-save'); if (metaSave) metaSave.addEventListener('click', saveEditMeta);
     var metaModal = $('meta-modal'); if (metaModal) metaModal.addEventListener('click', function (e) { if (e.target === metaModal) closeEditMeta(); });

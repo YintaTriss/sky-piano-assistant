@@ -308,28 +308,62 @@ def main(payload_path: str) -> int:
         import tempfile as _tempfile
         from m2s_skill import fetch as _fetch
         _tmp = _tempfile.mkdtemp(prefix="sky-arrange-src-")
+        _clip_info = ""
         try:
             emit({"type": "stage", "stage": "prepare", "message": "正在获取音频（人声优先编曲）…"})
             audio = _fetch.prepare_audio(payload.get("source") or "", _tmp, on_log=on_log, on_note=lambda m: on_step(m))
             out_base = payload.get("outDir") or str(paths.default_output_dir())
-            # 长歌单/循环纯享合集保护：超过 12 分钟不做整段人声/器乐编曲，避免拼成错误旋律并浪费十几分钟。
+            # 长歌单/循环纯享合集保护：用内置 ffmpeg 探测时长并支持自动裁剪单曲片段（不依赖 soundfile）。
             try:
-                _dur_s = None
-                try:
-                    import soundfile as _sf
-                    _dur_s = float(_sf.info(str(audio)).duration)
-                except Exception:
+                import re as _re, shutil as _shutil, subprocess as _sp
+                def _ffmpeg_exe():
                     try:
-                        from scipy.io import wavfile as _wavfile
-                        _sr, _data = _wavfile.read(str(audio)); _dur_s = len(_data) / float(_sr)
+                        import imageio_ffmpeg as _iff
+                        return _iff.get_ffmpeg_exe()
                     except Exception:
-                        _dur_s = None
+                        return _shutil.which("ffmpeg") or "ffmpeg"
+                def _probe_audio_duration(_path):
+                    _cmd = [_ffmpeg_exe(), "-hide_banner", "-i", str(_path)]
+                    _pr = _sp.run(_cmd, stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=25, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                    _txt = (_pr.stderr or b"").decode("utf-8", errors="replace")
+                    _m = _re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", _txt)
+                    if _m: return int(_m.group(1)) * 3600 + int(_m.group(2)) * 60 + float(_m.group(3))
+                    return None
+                _dur_s = _probe_audio_duration(audio)
+                _clip_info = ""
                 if _dur_s and _dur_s > 12.0 * 60.0:
-                    raise RuntimeError("检测到音频约 %.1f 分钟，看起来是循环歌单/纯享合集或混剪，而不是单首歌。整段人声优先编曲会把不同段落拼成一首，导致旋律和伴奏都不准；请先剪出单首 3–6 分钟的片段，再用本地音频导入重新扒谱。" % (_dur_s / 60.0))
-            except RuntimeError:
-                raise
+                    if bool(payload.get("allowLongArrangement")):
+                        _clip_info = "超长音频：按你的选择整段编曲（约 %.1f 分钟；超长视频，串烧目前扒谱效果无法保证）" % (_dur_s / 60.0)
+                        emit({"type": "log", "message": "[arrange] " + _clip_info})
+                    elif bool(payload.get("autoClipLong")):
+                        on_step("正在把超长音频剪成单曲片段…")
+                        try:
+                            _ff = _ffmpeg_exe()
+                            # 静默前奏检测（只分析前 90 秒）；如果开头是一段静音，则从首个声音起点开始。
+                            _sd = _sp.run([_ff, "-hide_banner", "-nostats", "-ss", "0", "-t", "90", "-i", str(audio), "-af", "silencedetect=noise=-38dB:d=1.0", "-f", "null", "-"], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=40, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                            _stxt = (_sd.stderr or b"").decode("utf-8", errors="replace")
+                            _ends = _re.findall(r"silence_end: ([0-9.]+)", _stxt)
+                            _start_s = float(_ends[0]) if _ends else 0.0
+                            if _start_s < 0.2 or _start_s > 35.0: _start_s = 0.0
+                            _target_s = min(250.0, max(30.0, _dur_s - _start_s))
+                            if _dur_s - _start_s < 30.0: _start_s = 0.0; _target_s = min(250.0, _dur_s)
+                            _clip_path = str(Path(str(audio)).with_name("auto_clip_single.wav"))
+                            _cp = _sp.run([_ff, "-hide_banner", "-loglevel", "error", "-y", "-ss", "%.3f" % _start_s, "-t", "%.3f" % _target_s, "-i", str(audio), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", _clip_path], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=120, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                            if _cp.returncode != 0 or not os.path.isfile(_clip_path) or os.path.getsize(_clip_path) < 4096:
+                                raise RuntimeError("ffmpeg 裁剪失败：" + (_cp.stderr or b"").decode("utf-8", errors="replace")[-300:])
+                            audio = _clip_path
+                            def _fmt_ts(_s):
+                                _s = int(round(_s)); return "%02d:%02d" % (_s // 60, _s % 60)
+                            _clip_info = "超长音频自动裁剪：原 %s（%.1f 分钟）→ 截取 %s–%s 的 %s 单曲片段重新编曲；已自动跳过前段静音，如需完整保留请手动剪辑后导入（超长视频，串烧目前扒谱效果无法保证）" % (_fmt_ts(_dur_s), _dur_s / 60.0, _fmt_ts(_start_s), _fmt_ts(_start_s + _target_s), _fmt_ts(_target_s))
+                            emit({"type": "log", "message": "[arrange] " + _clip_info})
+                        except Exception as clip_exc:
+                            raise RuntimeError("自动裁剪超长音频失败：%s。请手动剪出单首 3–6 分钟片段后再试（超长视频，串烧目前扒谱效果无法保证）。" % clip_exc)
+                    else:
+                        _emsg = "检测到音频约 %.1f 分钟，超过单曲建议时长 12 分钟。可以点下方“让软件帮我剪成单曲”自动截取一段再扒谱，或手动剪出单首 3–6 分钟片段；也可以选择仍然整段继续。（超长视频，串烧目前扒谱效果无法保证）" % (_dur_s / 60.0)
+                        emit({"type": "error", "message": _emsg, "rawMessage": _emsg, "kind": "LongAudioError", "detail": "", "hints": ["单曲循环很久：建议让软件自动剪出单曲片段，效果通常较好。", "串烧/纯享歌单：软件只能截取其中一段，效果无法保证；建议手动剪出你要扒的那一首。"], "code": "LONG_AUDIO", "durationMs": int(_dur_s * 1000)})
+                        return 1
             except Exception:
-                pass
+                raise
             r = ARR.arrange_song(str(audio), out_dir=out_base, name=payload.get("name") or None, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, density=str(payload.get("arrangementDensity") or "balanced"), on_stage=on_step, on_progress=on_progress, on_log=on_log)
         finally:
             try: shutil.rmtree(_tmp, ignore_errors=True)
@@ -340,6 +374,10 @@ def main(payload_path: str) -> int:
         result["metrics"]["engine"] = "vocal-first"
         result["report"] = str(r.get("report") or "")
         result["arrangement"] = r.get("arrangement") or {}
+        if _clip_info:
+            result["report"] = str(result.get("report") or "").rstrip() + "\n" + _clip_info
+            try: result.setdefault("metrics", {})["autoClip"] = _clip_info
+            except Exception: pass
         emit({"type": "stage", "stage": "done", "message": "完成"})
         emit({"type": "result", "result": result})
         return 0

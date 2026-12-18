@@ -132,7 +132,9 @@ class AppController:
             local_info["reason"] = str(exc)
         try:
             from . import gpu as _gpu_mod
-            _gpu_info = _gpu_mod.detect_gpu()
+            _gpu_info = dict(_gpu_mod.detect_gpu())
+            try: _gpu_info["external"] = _gpu_mod.external_runtime()
+            except Exception: _gpu_info["external"] = {"available": False}
         except Exception:
             _gpu_info = None
         return {

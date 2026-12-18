@@ -95,6 +95,12 @@
 - 修复自定义拖动排序后新扒曲谱在“全部”里找不到的问题：旧 order 文件中没有的新曲目现在排在已保存顺序曲目之前（默认新曲在前），不会再被挤到 1500+ 首末尾；我的曲谱同样受益。
 - 长歌单/纯享合集保护：人声优先/纯音乐优先编曲前先探测音频时长，超过 12 分钟直接给出友好提示，说明这通常是循环歌单/混剪，建议先剪单首 3–6 分钟片段，避免耗时 13 分钟得到错误拼歌。
 
+### GPU 轻量桥接（可选，用户自备官方 CUDA 环境）
+- 移除占位 GPU 下载卡片；本体仍为 CPU-only，不托管多 GB CUDA 运行时。
+- 新增 `gpu.py` 外部官方 CUDA Python 环境探测：`SKY_GPU_PYTHON`、`%LOCALAPPDATA%\SkyHelper\gpu-env`、`%APPDATA%\SkyHelper\gpu-env`、程序目录 `gpu-env`；外部环境自检 CUDA 小张量，通过后 Demucs 分离优先交给外部 GPU worker（独立脚本仅依赖 torch/demucs），输出 vocals/bass/other 单声道 WAV；探测失败、自检失败、分离异常或输出缺轨都会自动回退本体 CPU。
+- 提供 `scripts/setup_gpu_bridge.ps1`：在 `%LOCALAPPDATA%\SkyHelper\gpu-env` 创建独立 Python3.13 venv，从 PyTorch 官方 cu128 源安装 torch/torchaudio，再装 demucs==4.1.0/soundfile，并验证 CUDA。
+- 本机仅验证探测与回退路径和嵌入 worker 语法，尚未真实下载 CUDA 运行时做 GPU 端到端与速度验收。
+
 ### 已知限制
 - 人声优先编曲为 CPU 推理，约 3 分钟歌曲的人声分离约需 1 分钟（视 CPU 而定），长音频耗时线性增加。
 - 自动和弦高音是按低音根音规则生成的伴奏编排，不等同于原曲完整编曲；连续高音版依赖伴奏轨提取可信度。

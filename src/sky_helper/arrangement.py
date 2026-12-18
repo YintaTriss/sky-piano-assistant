@@ -103,6 +103,15 @@ def separate_stems(audio_path: str, work_dir: Path, on_log: Callable[[str], None
     except Exception as exc:
         raise ArrangementError("人声分离组件不可用：%s" % exc)
     from . import gpu as _gpu
+    ext_info = _gpu.external_runtime()
+    if ext_info.get('available'):
+        if on_log: on_log("[arrange] 检测到外部官方 CUDA 环境：%s；优先使用 NVIDIA GPU 分离…" % (ext_info.get('name') or ext_info.get('python')))
+        try:
+            return _gpu.run_external_separator(str(audio_path), work_dir, md, ext_info, on_log=on_log)
+        except Exception as ext_exc:
+            if on_log: on_log("[arrange] 外部 GPU 分离失败，自动回退本体 CPU：%s" % (str(ext_exc) or type(ext_exc).__name__))
+    elif on_log:
+        on_log("[arrange] 未启用外部 GPU 扩展环境：%s" % (ext_info.get('reason') or '未检测到'))
     gpu_info = _gpu.detect_gpu()
     prefer_cuda = bool(gpu_info.get('available'))
     if not prefer_cuda:

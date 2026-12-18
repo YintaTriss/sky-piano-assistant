@@ -1771,12 +1771,6 @@
       toast(flags.autoClipLong ? '已选择自动剪成单曲并重新开始扒谱' : '已选择仍然整段继续，超长视频/串烧效果无法保证', 'info', { ttl: 3600 });
     } catch (err) { S.submitting = false; toast('重新提交失败：' + (err && err.message ? err.message : err), 'error'); syncTranscribeButtons(); pollJobNow(); }
   }
-  async function openGpuPackPage() {
-    var url = S.gpuPackUrl;
-    try { var b = await request('/api/bootstrap', { timeout: 9000 }); if (b && b.gpuPackUrl) { url = String(b.gpuPackUrl); S.gpuPackUrl = url; } } catch (e) {}
-    try { var r = await request('/api/open-url', { method: 'POST', json: { url: url }, timeout: 12000 }); if (!r.ok) throw apiError(r, '打开下载页失败'); }
-    catch (err) { toast('打开下载页失败：' + (err && err.message ? err.message : err), 'error'); }
-  }
   function openEditMeta() {
     var song = getSelectedSong(); if (!song) { toast('请先选择一首曲谱', 'warn'); return; }
     var m = $('meta-modal'), ti = $('meta-edit-title'), au = $('meta-edit-author'); if (!m || !ti || !au) return;
@@ -3036,7 +3030,6 @@
     var laCut = $('long-audio-cut'); if (laCut) laCut.addEventListener('click', function () { resubmitLongAudio({ autoClipLong: true }); });
     var laWhole = $('long-audio-whole'); if (laWhole) laWhole.addEventListener('click', function () { resubmitLongAudio({ allowLongArrangement: true }); });
     var laCancel = $('long-audio-cancel'); if (laCancel) laCancel.addEventListener('click', closeLongAudioDialog);
-    var gpuLinkBtn = $('btn-gpu-pack-link'); if (gpuLinkBtn) gpuLinkBtn.addEventListener('click', openGpuPackPage);
     var metaCancel = $('meta-edit-cancel'); if (metaCancel) metaCancel.addEventListener('click', closeEditMeta);
     var metaSave = $('meta-edit-save'); if (metaSave) metaSave.addEventListener('click', saveEditMeta);
     var metaModal = $('meta-modal'); if (metaModal) metaModal.addEventListener('click', function (e) { if (e.target === metaModal) closeEditMeta(); });

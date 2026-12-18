@@ -192,6 +192,37 @@ def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None, *, max
     return out, len(notes)
 
 
+def _filter_vocal_by_energy(notes: list[tuple[int, int]], vocal_wav: str, relative: float = 0.04) -> tuple[list[tuple[int, int]], int]:
+    """用 Demucs 人声轨能量门控 Basic Pitch 结果：静音/纯伴奏前奏尾奏与间奏里，
+    Basic Pitch 会把极低电平噪声幻觉成高音旋律；按人声轨 RMS 过滤这些假音符。
+    返回(保留后的音符, 被过滤数量)。"""
+    if not notes: return notes, 0
+    try:
+        import wave, numpy as np
+        with wave.open(vocal_wav, "rb") as w:
+            sr = w.getframerate(); nch = w.getnchannels(); sw = w.getsampwidth(); raw = w.readframes(w.getnframes())
+        if sw != 2: return notes, 0
+        x = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        if nch > 1: x = x.reshape(-1, nch).mean(axis=1)
+        hop = max(1, int(sr * 0.05)); win = max(hop * 2, int(sr * 0.10)); nf = max(1, (len(x) - win) // hop + 1)
+        rms = np.zeros(nf, dtype=np.float32)
+        for i in range(nf):
+            seg = x[i * hop:i * hop + win]; rms[i] = float(np.sqrt(np.mean(seg * seg) + 1e-12))
+        if nf == 0: return notes, 0
+        peak = float(np.percentile(rms, 99.5))
+        if peak < 1e-4: return [], len(notes)
+        thresh = max(peak * float(relative), 1e-5)
+        kept: list[tuple[int, int]] = []; dropped = 0
+        for t, k in notes:
+            center = int((int(t) / 1000.0) * sr / hop)
+            a0 = max(0, center - 1); a1 = min(nf, center + 3)
+            if a1 > a0 and float(rms[a0:a1].max()) >= thresh: kept.append((t, k))
+            else: dropped += 1
+        return kept, dropped
+    except Exception:
+        return notes, 0
+
+
 def _merge_vocal_extra(primary: list[tuple[int, int]], extra: list[tuple[int, int]], near_ms: int = 150, merge_same_ms: int = 300) -> tuple[list[tuple[int, int]], int]:
     """把敏感阈值补充提取到的高音/弱唱音符保守并入标准人声旋律。
     只在标准结果没有相近起音的时间窗口内补音，避免把敏感阈值的噪声叠到已有主旋律上；
@@ -381,6 +412,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         other_notes: list[Any] = []
         other_midi = None
         vocal_extra_added = 0
+        vocal_energy_dropped = 0
         if inst_path:
             mid_lead = str(work / "other_lead.mid")
             other_midi = _midi_for(stems["other"], mid_lead, kind="other", on_log=on_log)
@@ -399,6 +431,12 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 if on_log: on_log("[arrange] 高音/弱唱敏感补充：标准人声 %d 音，额外补入 %d 音" % (vocal_sheet_count, vocal_extra_added))
             except Exception as exc:
                 if on_log: on_log("[arrange] 敏感人声补充跳过：%s" % exc)
+            try:
+                vocal_raw, vocal_halluc = _filter_vocal_by_energy(vocal_raw, stems["vocals"])
+                vocal_energy_dropped = int(vocal_halluc)
+                if vocal_halluc and on_log: on_log("[arrange] 人声能量门控：过滤掉静音/纯伴奏段的 %d 个幻觉假音符，保留 %d 个真实人声候选" % (vocal_halluc, len(vocal_raw)))
+            except Exception:
+                vocal_energy_dropped = 0
         if on_progress: on_progress(70, 100, "正在提取贝斯低音…")
         if on_stage: on_stage("正在提取贝斯低音（独立低音轨）…")
         m_b = _midi_for(stems["bass"], str(work / "bass.mid"), kind="bass", on_log=on_log)
@@ -420,6 +458,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         built["stats"]["mode"] = mode
         built["stats"]["lead"] = lead_label
         built["stats"]["vocalSensitiveAdded"] = int(vocal_extra_added)
+        built["stats"]["vocalEnergyDropped"] = int(vocal_energy_dropped)
         built["stats"]["bassRange"] = "28-52"; built["stats"]["bassChromaticSnap"] = True
         if melody_only and not inst_path:
             # 清唱优先：只保留人声主旋律，去掉全部低音/自动和弦/高音伴奏，适合判断旋律线是否清晰。

@@ -220,7 +220,7 @@ def _vocal_notes(mid_path: str, work: Path, sheet_name: str, on_log=None, *, max
     return out, len(notes)
 
 
-def _filter_vocal_by_energy(notes: list[tuple[int, int]], vocal_wav: str, relative: float = 0.04) -> tuple[list[tuple[int, int]], int]:
+def _filter_vocal_by_energy(notes: list[tuple[int, int]], vocal_wav: str, relative: float = 0.03) -> tuple[list[tuple[int, int]], int]:
     """用 Demucs 人声轨能量门控 Basic Pitch 结果：静音/纯伴奏前奏尾奏与间奏里，
     Basic Pitch 会把极低电平噪声幻觉成高音旋律；按人声轨 RMS 过滤这些假音符。
     返回(保留后的音符, 被过滤数量)。"""
@@ -342,11 +342,12 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
             i = _bisect.bisect_left(_vtimes, t)
             return (i < len(_vtimes) and _vtimes[i] - t <= win) or (i > 0 and t - _vtimes[i-1] <= win)
         for t, k in bass_kept:
-            if t - last_h >= 625:
-                _tones = list(chord_map.get(k, []))
-                # 主旋律正在演唱时只保留一个和弦色彩音做节奏支撑；人声停顿才铺完整和弦，避免盖住主旋律。
-                if _near_vocal(t) and len(_tones) > 1: _tones = _tones[:1]
-                for hk in _tones:
+            if t - last_h >= 800:
+                # 人声正在演唱的区间不再叠自动和弦（只保留低音根音）；人声停顿/间奏处才铺和弦，
+                # 保证完整编曲中主旋律始终是听觉主角。
+                if _near_vocal(t, 450):
+                    continue
+                for hk in chord_map.get(k, []):
                     harmony.append((t, hk, "harmony"))
                 last_h = t; hev += 1
         rows_b = sorted(kept + harmony, key=lambda x: (x[0], {"vocal": 0, "bass": 1, "harmony": 2}[x[2]]))
@@ -381,12 +382,23 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
                 if ct <= t + 125: cur = root
                 else: break
             return cur
-        high_only: list[tuple[int, int]] = []; nonchord = 0
+        _vt_all = [t for t, k, l in vocal]
+        def _near_sing(t: int, win: int = 380) -> bool:
+            import bisect as _b
+            i = _b.bisect_left(_vt_all, t)
+            return (i < len(_vt_all) and _vt_all[i] - t <= win) or (i > 0 and t - _vt_all[i-1] <= win)
+        high_only: list[tuple[int, int]] = []; nonchord = 0; _last_sung_high = -10**9
         for t, k in sorted(set(raw_high)):
             root = _chord_root_at(t)
             if root is None: continue
             if k not in set(chord_map.get(root, [])):
                 nonchord += 1; continue
+            # 主唱演唱期间，真实高音伴奏大幅减薄：最多每 0.9 秒保留一个经过和弦筛选的高音，避免抢旋律；
+            # 人声停顿/前奏/间奏时仍保留更完整的真实伴奏。
+            if _near_sing(t):
+                if t - _last_sung_high < 900:
+                    continue
+                _last_sung_high = t
             high_only.append((t, k))
         # 每个起音最多保留 2 个真实高音伴奏音；优先保留高音（更接近旋律色彩）
         high_capped: list[tuple[int, int, str]] = []; per_t: dict[int, int] = {}
@@ -397,13 +409,11 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
         fill_rows: list[tuple[int, int, str]] = []; filled_events = 0
         _vt2 = [t for t, k, l in vocal]
         for ct, root in chord_events:
-            # 前后 420ms 内已有真实高音伴奏 → 不叠自动和弦；否则补位。
+            # 人声演唱期间不补自动和弦；只在人声停顿处，用自动和弦补位真实高音伴奏缺失的时段。
+            if any(abs(vt - ct) <= 450 for vt in _vt2): continue
             if any(abs(at - ct) <= 420 for at in actual_high_times): continue
             filled_events += 1
-            _ftones = list(chord_map.get(root, []))
-            _near_v = any(abs(vt - ct) <= 350 for vt in _vt2)
-            if _near_v and len(_ftones) > 1: _ftones = _ftones[:1]
-            for hk in _ftones: fill_rows.append((ct, hk, "harmony"))
+            for hk in chord_map.get(root, []): fill_rows.append((ct, hk, "harmony"))
         all_rows = vocal + high_capped + bass_rows + fill_rows
         kept, drop = guard(all_rows, {"vocal": 0, "high": 1, "bass": 2, "harmony": 3})
         rows_b = sorted(kept, key=lambda x: (x[0], {"vocal": 0, "high": 1, "bass": 2, "harmony": 3}[x[2]]))
@@ -549,12 +559,12 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         else:
             mid_v = str(work / "vocals.mid")
             _midi_for(stems["vocals"], mid_v, kind="vocals", on_log=on_log)
-            vocal_raw, vocal_sheet_count = _vocal_notes(mid_v, work, "vocals", on_log=on_log)
+            vocal_raw, vocal_sheet_count = _vocal_notes(mid_v, work, "vocals", on_log=on_log, merge_ms=280)
             vocal_extra_added = 0
             try:
                 mid_sens = str(work / "vocals_sensitive.mid")
                 _midi_for(stems["vocals"], mid_sens, kind="vocals_sensitive", on_log=on_log)
-                sens_raw, _sens_count = _vocal_notes(mid_sens, work, "vocals_sensitive", on_log=on_log)
+                sens_raw, _sens_count = _vocal_notes(mid_sens, work, "vocals_sensitive", on_log=on_log, merge_ms=280)
                 vocal_raw, vocal_extra_added = _merge_vocal_extra(vocal_raw, sens_raw)
                 if on_log: on_log("[arrange] 高音/弱唱敏感补充：标准人声 %d 音，额外补入 %d 音" % (vocal_sheet_count, vocal_extra_added))
             except Exception as exc:

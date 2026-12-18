@@ -118,7 +118,7 @@ def refine_vocal_melody(notes: list[tuple[int, int]], vocal_wav: str, on_log: An
             if len(ids) == 1: chosen_idx.append(ids[0])
             else:
                 best = max(ids, key=lambda i: (float(score[i]), int(seq[i][1]))); chosen_idx.append(best)
-        max_drop = max(0, int(round(len(chosen_idx) * 0.06)))
+        max_drop = 0  # 实测发现剔除中段低能异色音会损伤主歌旋律，原型阶段只做同时刻消歧，保留全部单独音符
         drop_candidates = [i for i in chosen_idx if labels[i] != dom and motif[i] == 0 and rms[i] < rthr]
         drop_candidates.sort(key=lambda i: float(score[i]))
         drop_set = set(drop_candidates[:max_drop])

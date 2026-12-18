@@ -512,6 +512,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         other_midi = None
         vocal_extra_added = 0
         vocal_energy_dropped = 0
+        vocal_timbre_stats: dict[str, Any] = {}
         vocal_other_raw: list[tuple[int, int]] = []
         vocal_other_low: list[Any] = []
         if inst_path:
@@ -538,6 +539,14 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 if vocal_halluc and on_log: on_log("[arrange] 人声能量门控：过滤掉静音/纯伴奏段的 %d 个幻觉假音符，保留 %d 个真实人声候选" % (vocal_halluc, len(vocal_raw)))
             except Exception:
                 vocal_energy_dropped = 0
+            # 轻量音色聚类 + 重复旋律动机评分：消歧同时刻候选并保守剔除孤立异色低能音。
+            try:
+                from . import timbre_motif as _TM
+                vocal_raw, _timbre_stats = _TM.refine_vocal_melody(vocal_raw, stems["vocals"], on_log=on_log)
+                vocal_timbre_stats = dict(_timbre_stats or {})
+            except Exception as exc:
+                vocal_timbre_stats = {"error": str(exc)}
+                if on_log: on_log("[arrange] 音色/动机增强跳过：%s" % exc)
             # 伴奏轨（other）多声部识别：用于人声停顿处的前奏/间奏真实伴奏，以及补充 other 里的低音/重音。
             try:
                 mid_acc = str(work / "other_acc.mid")
@@ -614,6 +623,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 if on_log: on_log("[arrange] 前奏真实伴奏合并跳过：%s" % exc)
         built["stats"]["vocalSensitiveAdded"] = int(vocal_extra_added)
         built["stats"]["vocalEnergyDropped"] = int(vocal_energy_dropped)
+        built["stats"]["vocalTimbreMotif"] = vocal_timbre_stats
         built["stats"]["bassRange"] = "28-52"; built["stats"]["bassChromaticSnap"] = True
         if melody_only and not inst_path:
             # 清唱优先：只保留人声主旋律，去掉全部低音/自动和弦/高音伴奏，适合判断旋律线是否清晰。

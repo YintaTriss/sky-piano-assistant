@@ -223,6 +223,37 @@ def _filter_vocal_by_energy(notes: list[tuple[int, int]], vocal_wav: str, relati
         return notes, 0
 
 
+def _vocal_gap_ranges(vocal_wav: str, relative: float = 0.04, min_gap_ms: int = 700) -> list[tuple[int, int]]:
+    """返回人声轨中未演唱的区间（ms），用于在前奏/间奏/尾奏填入真实器乐伴奏。"""
+    try:
+        import wave, numpy as np
+        with wave.open(vocal_wav, "rb") as w:
+            sr = w.getframerate(); nch = w.getnchannels(); sw = w.getsampwidth(); raw = w.readframes(w.getnframes())
+        if sw != 2: return []
+        x = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        if nch > 1: x = x.reshape(-1, nch).mean(axis=1)
+        hop = max(1, int(sr * 0.05)); win = max(hop * 2, int(sr * 0.10)); nf = max(1, (len(x) - win) // hop + 1)
+        rms = np.zeros(nf, dtype=np.float32)
+        for i in range(nf):
+            seg = x[i * hop:i * hop + win]; rms[i] = float(np.sqrt(np.mean(seg * seg) + 1e-12))
+        peak = float(np.percentile(rms, 99.5))
+        if peak < 1e-4: return [(0, int(len(x) / sr * 1000))]
+        active = rms >= max(peak * float(relative), 1e-5)
+        gaps: list[tuple[int, int]] = []; start = None
+        for i, on in enumerate(active):
+            if not on and start is None: start = i
+            if on and start is not None:
+                t0 = int(start * hop / sr * 1000); t1 = int(i * hop / sr * 1000)
+                if t1 - t0 >= min_gap_ms: gaps.append((t0, t1))
+                start = None
+        if start is not None:
+            t0 = int(start * hop / sr * 1000); t1 = int(len(x) / sr * 1000)
+            if t1 - t0 >= min_gap_ms: gaps.append((t0, t1))
+        return gaps
+    except Exception:
+        return []
+
+
 def _merge_vocal_extra(primary: list[tuple[int, int]], extra: list[tuple[int, int]], near_ms: int = 150, merge_same_ms: int = 300) -> tuple[list[tuple[int, int]], int]:
     """把敏感阈值补充提取到的高音/弱唱音符保守并入标准人声旋律。
     只在标准结果没有相近起音的时间窗口内补音，避免把敏感阈值的噪声叠到已有主旋律上；
@@ -413,6 +444,8 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         other_midi = None
         vocal_extra_added = 0
         vocal_energy_dropped = 0
+        vocal_other_raw: list[tuple[int, int]] = []
+        vocal_other_low: list[Any] = []
         if inst_path:
             mid_lead = str(work / "other_lead.mid")
             other_midi = _midi_for(stems["other"], mid_lead, kind="other", on_log=on_log)
@@ -437,10 +470,22 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 if vocal_halluc and on_log: on_log("[arrange] 人声能量门控：过滤掉静音/纯伴奏段的 %d 个幻觉假音符，保留 %d 个真实人声候选" % (vocal_halluc, len(vocal_raw)))
             except Exception:
                 vocal_energy_dropped = 0
+            # 伴奏轨（other）多声部识别：用于人声停顿处的前奏/间奏真实伴奏，以及补充 other 里的低音/重音。
+            try:
+                mid_acc = str(work / "other_acc.mid")
+                other_acc_midi = _midi_for(stems["other"], mid_acc, kind="other", on_log=on_log)
+                other_acc_notes = list(other_acc_midi.instruments[0].notes) if other_acc_midi.instruments else []
+                vocal_other_raw, _acc_cnt = _vocal_notes(mid_acc, work, "other_acc", on_log=on_log, max_poly=3, merge_ms=0)
+                vocal_other_low = [n for n in other_acc_notes if 28 <= int(n.pitch) <= 50]
+            except Exception as exc:
+                if on_log: on_log("[arrange] 伴奏轨提取跳过：%s" % exc)
+                vocal_other_raw = []; vocal_other_low = []
         if on_progress: on_progress(70, 100, "正在提取贝斯低音…")
         if on_stage: on_stage("正在提取贝斯低音（独立低音轨）…")
         m_b = _midi_for(stems["bass"], str(work / "bass.mid"), kind="bass", on_log=on_log)
         bass_notes = list(m_b.instruments[0].notes) if m_b.instruments else []
+        if not inst_path and vocal_other_low:
+            bass_notes = list(bass_notes) + list(vocal_other_low)
         if effective_mode == MODE_CONT:
             if on_progress: on_progress(84, 100, "正在提取连续高音伴奏…")
             if on_stage: on_stage("正在提取连续高音伴奏（独立伴奏轨）…")
@@ -457,6 +502,39 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         final, built = _build_sheet(vocal_raw, bass_notes, other_notes, effective_mode, title, author, transcribed)
         built["stats"]["mode"] = mode
         built["stats"]["lead"] = lead_label
+        # 人声优先完整编曲：在前奏/间奏/尾奏（人声轨静默期间）加入来自 other 轨的真实器乐伴奏，
+        # 让前奏也能弹奏原曲器乐旋律；清唱优先（melody_only）仍严格只保留主旋律。
+        if not inst_path and not melody_only and vocal_other_raw:
+            try:
+                _gaps = _vocal_gap_ranges(stems["vocals"])
+                if _gaps:
+                    _intro_notes = [(int(t), int(k)) for t, k in vocal_other_raw if any(g0 - 80 <= int(t) <= g1 + 80 for g0, g1 in _gaps)]
+                    if _intro_notes:
+                        _intro_notes = _thin_instrumental_notes(_intro_notes, "balanced")
+                        _existing_by_key: dict[int, list[int]] = {}
+                        for _t, _k in final:
+                            _existing_by_key.setdefault(int(_k), []).append(int(_t))
+                        _accepted: list[tuple[int, int]] = []
+                        for _t, _k in sorted(_intro_notes, key=lambda x: (x[0], x[1])):
+                            _times = _existing_by_key.get(int(_k), [])
+                            if any(abs(_t - et) < 300 for et in _times):
+                                continue
+                            _accepted.append((int(_t), int(_k))); _existing_by_key.setdefault(int(_k), []).append(int(_t))
+                        if _accepted:
+                            _merged = sorted(list(final) + _accepted, key=lambda x: (int(x[0]), int(x[1])))
+                            # 只保留每个起音最多3个音（旋律/根音优先已由_thin控制），避免前奏过密
+                            _final_cap: list[tuple[int, int]] = []; _cnt_t: dict[int, int] = {}
+                            for _t, _k in _merged:
+                                if _cnt_t.get(_t, 0) < 3:
+                                    _final_cap.append((_t, _k)); _cnt_t[_t] = _cnt_t.get(_t, 0) + 1
+                            final = _final_cap
+                            if built["stats"].get("layers"): built["stats"]["layers"]["intro"] = len(_accepted)
+                            built["stats"]["out_notes"] = len(final)
+                            built["stats"]["introNotes"] = len(_accepted)
+                            built["song"][0]["songNotes"] = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
+                            if on_log: on_log("[arrange] 前奏/间奏真实伴奏：从器乐轨补入 %d 个音（人声静默区间 %d 段）" % (len(_accepted), len(_gaps)))
+            except Exception as exc:
+                if on_log: on_log("[arrange] 前奏真实伴奏合并跳过：%s" % exc)
         built["stats"]["vocalSensitiveAdded"] = int(vocal_extra_added)
         built["stats"]["vocalEnergyDropped"] = int(vocal_energy_dropped)
         built["stats"]["bassRange"] = "28-52"; built["stats"]["bassChromaticSnap"] = True

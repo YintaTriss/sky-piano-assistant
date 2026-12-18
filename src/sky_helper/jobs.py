@@ -158,8 +158,8 @@ def normalize_request(req: Any) -> dict[str, Any]:
     if arrangement_density not in ("minimal", "balanced", "rich"):
         raise JobError("BAD_REQUEST", "arrangementDensity 只能是 minimal、balanced 或 rich")
     arrangement = str(req.get("arrangement") or "off").strip().lower()
-    if arrangement not in ("off", "auto_chord", "continuous_high", "instrumental_auto_chord", "instrumental_continuous_high"):
-        raise JobError("BAD_REQUEST", "编曲风格只能是 auto_chord、continuous_high、instrumental_auto_chord、instrumental_continuous_high 或 off")
+    if arrangement not in ("off", "auto_chord", "continuous_high", "instrumental_auto_chord", "instrumental_continuous_high", "hybrid_high", "instrumental_hybrid_high"):
+        raise JobError("BAD_REQUEST", "编曲风格只能是 auto_chord、continuous_high、hybrid_high、instrumental_auto_chord、instrumental_continuous_high、instrumental_hybrid_high 或 off")
     export_png = _as_bool(req.get("exportPng"), False)
     png_mode = str(req.get("pngMode") or "keys").strip().lower()
     if png_mode not in ("keys", "numbers"):

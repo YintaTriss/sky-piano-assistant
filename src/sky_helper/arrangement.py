@@ -26,8 +26,10 @@ MODE_AUTO = "auto_chord"
 MODE_CONT = "continuous_high"
 MODE_INST_AUTO = "instrumental_auto_chord"
 MODE_INST_CONT = "instrumental_continuous_high"
-MODES = (MODE_AUTO, MODE_CONT, MODE_INST_AUTO, MODE_INST_CONT)
-TITLE_SUFFIX = {MODE_AUTO: "（自动和弦版）", MODE_CONT: "（连续原声高音版）", MODE_INST_AUTO: "（纯音乐·自动和弦版）", MODE_INST_CONT: "（纯音乐·连续高音版）"}
+MODE_HYBRID = "hybrid_high"
+MODE_INST_HYBRID = "instrumental_hybrid_high"
+MODES = (MODE_AUTO, MODE_CONT, MODE_INST_AUTO, MODE_INST_CONT, MODE_HYBRID, MODE_INST_HYBRID)
+TITLE_SUFFIX = {MODE_AUTO: "（自动和弦版）", MODE_CONT: "（连续原声高音版）", MODE_INST_AUTO: "（纯音乐·自动和弦版）", MODE_INST_CONT: "（纯音乐·连续高音版）", MODE_HYBRID: "（智能融合版）", MODE_INST_HYBRID: "（纯音乐·智能融合版）"}
 
 class ArrangementError(RuntimeError):
     pass
@@ -308,9 +310,17 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
         bass_kept = [(t, k) for t, k, layer in kept if layer == "bass"]
         chord_map = {0: [9, 11], 1: [10, 12], 2: [11, 13], 3: [10, 12, 14], 4: [11, 13], 5: [12, 14]}
         harmony: list[tuple[int, int, str]] = []; last_h = -10**9; hev = 0
+        _vtimes = [t for t, k, l in kept if l == "vocal"]
+        import bisect as _bisect
+        def _near_vocal(t: int, win: int = 350) -> bool:
+            i = _bisect.bisect_left(_vtimes, t)
+            return (i < len(_vtimes) and _vtimes[i] - t <= win) or (i > 0 and t - _vtimes[i-1] <= win)
         for t, k in bass_kept:
             if t - last_h >= 625:
-                for hk in chord_map.get(k, []):
+                _tones = list(chord_map.get(k, []))
+                # 主旋律正在演唱时只保留一个和弦色彩音做节奏支撑；人声停顿才铺完整和弦，避免盖住主旋律。
+                if _near_vocal(t) and len(_tones) > 1: _tones = _tones[:1]
+                for hk in _tones:
                     harmony.append((t, hk, "harmony"))
                 last_h = t; hev += 1
         rows_b = sorted(kept + harmony, key=lambda x: (x[0], {"vocal": 0, "bass": 1, "harmony": 2}[x[2]]))
@@ -320,6 +330,64 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
             seen.add((t, k)); final.append((t, k))
         layers = dict(collections.Counter(l for t, k, l in kept)); layers["harmony"] = len(harmony)
         stats = {"mode": mode, "layers": layers, "drop": drop, "harmony_events": hev, "harmony_notes": len(harmony)}
+    elif mode == MODE_HYBRID:
+        # 智能融合高音：以真实 other 轨高音为第一来源，先按当前和弦筛掉不属于和弦的噪声/经过音；
+        # 真实伴奏缺失或过稀的和弦时段，再用自动和弦音补位；统一做同键冷却与密度控制。
+        chord_map = {0: [9, 11], 1: [10, 12], 2: [11, 13], 3: [10, 12, 14], 4: [11, 13], 5: [12, 14]}
+        kept0, drop0 = guard(vocal + bass_rows, {"vocal": 0, "bass": 1})
+        bass_kept = [(t, k) for t, k, layer in kept0 if layer == "bass"]
+        chord_events: list[tuple[int, int]] = []; last_h = -10**9
+        for t, k in bass_kept:
+            if t - last_h >= 625: chord_events.append((t, k)); last_h = t
+        pc2 = {5: 10, 7: 11, 9: 12, 11: 13, 0: 14}
+        raw_high: list[tuple[int, int]] = []
+        for n in sorted(other_notes, key=lambda x: x.start):
+            dur = float(n.end - n.start); vel = float(n.velocity) / 127.0
+            if dur < 0.13 or vel < 0.30: continue
+            qm = int(n.pitch) + 11
+            while qm >= 86: qm -= 12
+            while qm < 77: qm += 12
+            k = pc2.get(qm % 12)
+            if k is not None: raw_high.append((_q(n.start), k))
+        def _chord_root_at(t: int) -> int | None:
+            cur = None
+            for ct, root in chord_events:
+                if ct <= t + 125: cur = root
+                else: break
+            return cur
+        high_only: list[tuple[int, int]] = []; nonchord = 0
+        for t, k in sorted(set(raw_high)):
+            root = _chord_root_at(t)
+            if root is None: continue
+            if k not in set(chord_map.get(root, [])):
+                nonchord += 1; continue
+            high_only.append((t, k))
+        # 每个起音最多保留 2 个真实高音伴奏音；优先保留高音（更接近旋律色彩）
+        high_capped: list[tuple[int, int, str]] = []; per_t: dict[int, int] = {}
+        for t, k in sorted(high_only, key=lambda x: (x[0], -x[1])):
+            if per_t.get(t, 0) >= 2: continue
+            high_capped.append((t, k, "high")); per_t[t] = per_t.get(t, 0) + 1
+        actual_high_times = [t for t, k in high_only]
+        fill_rows: list[tuple[int, int, str]] = []; filled_events = 0
+        _vt2 = [t for t, k, l in vocal]
+        for ct, root in chord_events:
+            # 前后 420ms 内已有真实高音伴奏 → 不叠自动和弦；否则补位。
+            if any(abs(at - ct) <= 420 for at in actual_high_times): continue
+            filled_events += 1
+            _ftones = list(chord_map.get(root, []))
+            _near_v = any(abs(vt - ct) <= 350 for vt in _vt2)
+            if _near_v and len(_ftones) > 1: _ftones = _ftones[:1]
+            for hk in _ftones: fill_rows.append((ct, hk, "harmony"))
+        all_rows = vocal + high_capped + bass_rows + fill_rows
+        kept, drop = guard(all_rows, {"vocal": 0, "high": 1, "bass": 2, "harmony": 3})
+        rows_b = sorted(kept, key=lambda x: (x[0], {"vocal": 0, "high": 1, "bass": 2, "harmony": 3}[x[2]]))
+        seen = set(); final = []
+        for t, k, layer in rows_b:
+            if (t, k) in seen: continue
+            seen.add((t, k)); final.append((t, k))
+        layers = dict(collections.Counter(l for t, k, l in kept))
+        stats = {"mode": mode, "layers": layers, "drop": drop, "high_candidates": len(raw_high), "high_nonchord_dropped": nonchord, "fill_events": filled_events, "fill_notes": len(fill_rows)}
+
     else:
         pc2 = {5: 10, 7: 11, 9: 12, 11: 13, 0: 14}
         high_rows: list[tuple[int, int, str]] = []
@@ -413,11 +481,11 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
     """完整的人声优先编曲；返回与 m2s_skill.pipeline.run 包络相近的 dict 供 worker 上报。"""
     if mode not in MODES:
         raise ArrangementError("不支持的编曲风格：%s" % mode)
-    instrumental = mode in (MODE_INST_AUTO, MODE_INST_CONT)
+    instrumental = mode in (MODE_INST_AUTO, MODE_INST_CONT, MODE_INST_HYBRID)
     density_mode = str(density or "balanced").lower()
     if density_mode not in DENSITY_LABELS:
         density_mode = "balanced"
-    effective_mode = MODE_CONT if mode in (MODE_CONT, MODE_INST_CONT) else MODE_AUTO
+    effective_mode = MODE_HYBRID if mode in (MODE_HYBRID, MODE_INST_HYBRID) else (MODE_CONT if mode in (MODE_CONT, MODE_INST_CONT) else MODE_AUTO)
     lead_label = "器乐主奏" if instrumental else "人声"
     ok, reason = available()
     if not ok:
@@ -476,7 +544,8 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 other_acc_midi = _midi_for(stems["other"], mid_acc, kind="other", on_log=on_log)
                 other_acc_notes = list(other_acc_midi.instruments[0].notes) if other_acc_midi.instruments else []
                 vocal_other_raw, _acc_cnt = _vocal_notes(mid_acc, work, "other_acc", on_log=on_log, max_poly=3, merge_ms=0)
-                vocal_other_low = [n for n in other_acc_notes if 28 <= int(n.pitch) <= 50]
+                vocal_other_low = [n for n in other_acc_notes if 28 <= int(n.pitch) <= 46]
+                if effective_mode == MODE_HYBRID: other_notes = list(other_acc_notes)
             except Exception as exc:
                 if on_log: on_log("[arrange] 伴奏轨提取跳过：%s" % exc)
                 vocal_other_raw = []; vocal_other_low = []
@@ -485,10 +554,18 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         m_b = _midi_for(stems["bass"], str(work / "bass.mid"), kind="bass", on_log=on_log)
         bass_notes = list(m_b.instruments[0].notes) if m_b.instruments else []
         if not inst_path and vocal_other_low:
-            bass_notes = list(bass_notes) + list(vocal_other_low)
-        if effective_mode == MODE_CONT:
-            if on_progress: on_progress(84, 100, "正在提取连续高音伴奏…")
-            if on_stage: on_stage("正在提取连续高音伴奏（独立伴奏轨）…")
+            # 只补充低频经过音/重音：避免与独立 bass 轨重复叠加；每个新增音至少间隔 0.5s，且避开已有 bass 起音 0.28s。
+            _bstarts = sorted(float(n.start) for n in bass_notes)
+            _extra = []; _last_add = -10.0
+            for _n in sorted(vocal_other_low, key=lambda x: float(x.start)):
+                _st = float(_n.start)
+                if _st - _last_add < 0.50: continue
+                if any(abs(_st - _bs) <= 0.28 for _bs in _bstarts): continue
+                _extra.append(_n); _last_add = _st
+            bass_notes = list(bass_notes) + _extra
+        if effective_mode in (MODE_CONT, MODE_HYBRID):
+            if on_progress: on_progress(84, 100, ("正在分析真实伴奏高音与自动和弦补位素材…" if effective_mode == MODE_HYBRID else "正在提取连续高音伴奏…"))
+            if on_stage: on_stage(("正在融合真实伴奏高音与自动和弦补位…" if effective_mode == MODE_HYBRID else "正在提取连续高音伴奏（独立伴奏轨）…"))
             if other_midi is None:
                 other_midi = _midi_for(stems["other"], str(work / "other.mid"), kind="other", on_log=on_log)
             other_notes = list(other_midi.instruments[0].notes) if other_midi.instruments else []
@@ -569,7 +646,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         payload = b"\xff\xfe" + json.dumps(built["song"], ensure_ascii=False).encode("utf-16le")
         out_path.write_bytes(payload)
         stats = built["stats"]
-        title_label = (("纯音乐优先 · " if inst_path else "人声优先 · ") + ("自动和弦高音" + ("（推荐）" if effective_mode == MODE_AUTO else "") if effective_mode == MODE_AUTO else "连续原声高音"))
+        title_label = (("纯音乐优先 · " if inst_path else "人声优先 · ") + ("自动和弦高音" + ("（推荐）" if effective_mode == MODE_AUTO else "") if effective_mode == MODE_AUTO else ("连续原声高音" if effective_mode == MODE_CONT else "智能融合高音（真实伴奏+自动和弦补全）")))
         if on_progress: on_progress(100, 100, "正在写入并校验琴谱…")
         elapsed = round(time.time() - t0, 1)
         durations = [float(n.start) for n in list(bass_notes)] + [float(n.end) for n in list(bass_notes)]

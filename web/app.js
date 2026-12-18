@@ -42,11 +42,13 @@
     var m = String(mode || '');
     if (m === 'continuous_high') return { vocal: true, inst: false, style: 'continuous_high' };
     if (m === 'auto_chord') return { vocal: true, inst: false, style: 'auto_chord' };
+    if (m === 'hybrid_high') return { vocal: true, inst: false, style: 'hybrid_high' };
+    if (m === 'instrumental_hybrid_high') return { vocal: false, inst: true, style: 'hybrid_high' };
     if (m === 'instrumental_continuous_high') return { vocal: false, inst: true, style: 'continuous_high' };
     if (m === 'instrumental_auto_chord') return { vocal: false, inst: true, style: 'auto_chord' };
     return { vocal: false, inst: false, style: 'auto_chord' };
   }
-  function normalizeArrStyle(v) { return v === 'continuous_high' ? 'continuous_high' : 'auto_chord'; }
+  function normalizeArrStyle(v) { return v === 'continuous_high' ? 'continuous_high' : (v === 'hybrid_high' ? 'hybrid_high' : 'auto_chord'); }
   function normalizeArrDensity(v) { return (v === 'minimal' || v === 'rich') ? v : 'balanced'; }
   function syncArrangementUI() {
     var v = $('opt-vocal-arrangement'), i = $('opt-instrument-arrangement');
@@ -1187,7 +1189,7 @@
 
   function jobArrangement(job) {
     var a = (job && job.arrangement) || (S.jobReqPrefs && S.jobReqPrefs.arrangement) || 'off';
-    a = String(a || 'off'); return (a === 'auto_chord' || a === 'continuous_high' || a === 'instrumental_auto_chord' || a === 'instrumental_continuous_high') ? a : 'off';
+    a = String(a || 'off'); return (a === 'auto_chord' || a === 'continuous_high' || a === 'hybrid_high' || a === 'instrumental_auto_chord' || a === 'instrumental_continuous_high' || a === 'instrumental_hybrid_high') ? a : 'off';
   }
   function jobIsLocalOnly(job) { return !!(job && job.alwaysLocal) || !!jobArrangement(job); }
   function jobStageLabels(job) {

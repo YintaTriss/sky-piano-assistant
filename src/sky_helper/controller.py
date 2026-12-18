@@ -130,12 +130,17 @@ class AppController:
             local_info = {"available": bool(st.get("available")), "engine": str(st.get("engine") or "basic-pitch-onnx"), "label": str(st.get("label") or "本地 Basic Pitch（本机转谱）"), "reason": str(st.get("reason") or "")}
         except Exception as exc:
             local_info["reason"] = str(exc)
+        try:
+            from . import gpu as _gpu_mod
+            _gpu_info = _gpu_mod.detect_gpu()
+        except Exception:
+            _gpu_info = None
         return {
             "ok": True,
             "app": {"name": paths.APP_NAME, "version": paths.VERSION},
             "hotkeys": {"start": "F5", "pause": "F6", "stop": "F7"},
             "library": self._counts(),
-            "engine": {"cloudLimitMinutes": 15, "local": local_info},
+            "engine": {"cloudLimitMinutes": 15, "local": local_info, "gpu": _gpu_info},
             "backgroundPlay": bool(self._background_play),
             "sameKeyGuard": str(self._same_key_guard),
             "sameKeyGuardMs": 300,

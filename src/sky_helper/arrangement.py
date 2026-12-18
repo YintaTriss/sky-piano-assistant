@@ -102,17 +102,36 @@ def separate_stems(audio_path: str, work_dir: Path, on_log: Callable[[str], None
         from demucs.api import Separator
     except Exception as exc:
         raise ArrangementError("人声分离组件不可用：%s" % exc)
-    try:
-        torch.set_num_threads(max(1, min(8, os.cpu_count() or 4)))
-    except Exception:
-        pass
+    from . import gpu as _gpu
+    gpu_info = _gpu.detect_gpu()
+    prefer_cuda = bool(gpu_info.get('available'))
+    if not prefer_cuda:
+        try: torch.set_num_threads(_gpu.cpu_threads())
+        except Exception: pass
     if on_log:
-        on_log("[arrange] loading bundled Demucs htdemucs (offline, CPU)…")
-    try:
-        sep = Separator(model="htdemucs", repo=md, device="cpu", shifts=1, overlap=0.25, split=True, progress=False)
-        original, stems = sep.separate_audio_file(Path(audio_path))
-    except Exception as exc:
-        raise ArrangementError("人声分离失败：%s" % (str(exc) or type(exc).__name__))
+        if prefer_cuda:
+            on_log("[arrange] loading bundled Demucs htdemucs (offline, CUDA GPU: %s)…" % gpu_info.get('name', 'NVIDIA'))
+        else:
+            on_log("[arrange] loading bundled Demucs htdemucs (offline, CPU %d threads)%s" % (_gpu.cpu_threads(), ('；GPU 不可用：' + str(gpu_info.get('reason') or '')) if gpu_info else ''))
+    sep = None; original = None; stems = None; used_device = 'cpu'
+    if prefer_cuda:
+        try:
+            sep = Separator(model="htdemucs", repo=md, device="cuda", shifts=1, overlap=0.25, split=True, progress=False)
+            original, stems = sep.separate_audio_file(Path(audio_path)); used_device = 'cuda'
+            if on_log: on_log("[arrange] CUDA 加速生效：%s" % gpu_info.get('name', 'NVIDIA'))
+        except Exception as gpu_exc:
+            if on_log: on_log("[arrange] CUDA 分离失败，自动回退 CPU：%s" % (str(gpu_exc) or type(gpu_exc).__name__))
+            try: torch.cuda.empty_cache()
+            except Exception: pass
+            sep = None; stems = None
+            try: torch.set_num_threads(_gpu.cpu_threads())
+            except Exception: pass
+    if stems is None:
+        try:
+            sep = Separator(model="htdemucs", repo=md, device="cpu", shifts=1, overlap=0.25, split=True, progress=False)
+            original, stems = sep.separate_audio_file(Path(audio_path)); used_device = 'cpu'
+        except Exception as exc:
+            raise ArrangementError("人声分离失败：%s" % (str(exc) or type(exc).__name__))
     out: dict[str, str] = {}
     for name in ("vocals", "bass", "other"):
         if name not in stems:

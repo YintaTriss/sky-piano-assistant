@@ -122,6 +122,40 @@ class AppController:
             c = {}
         return {"all": int(c.get("all", 0)), "mine": int(c.get("mine", 0)), "favorites": int(c.get("favorites", 0)), "skipped": int(c.get("skipped", 0))}
 
+    def _gpu_probe_worker(self) -> None:
+        try:
+            from . import gpu as _gpu_mod
+            info = dict(_gpu_mod.detect_gpu())
+            try: info['external'] = _gpu_mod.external_runtime()
+            except Exception: info['external'] = {'available': False, 'reason': '外部环境探测失败'}
+        except Exception:
+            info = None
+        with self._lock:
+            self._gpu_cache = info
+            self._gpu_checking = False
+            self._gpu_last_done = time.monotonic()
+
+    def _gpu_status_fast(self) -> dict[str, Any] | None:
+        """不阻塞 API：首次在后台线程探测 CUDA/外部环境，之后缓存并限频刷新。"""
+        now = time.monotonic()
+        with self._lock:
+            cache = getattr(self, '_gpu_cache', None)
+            checking = bool(getattr(self, '_gpu_checking', False))
+            last_done = float(getattr(self, '_gpu_last_done', 0.0) or 0.0)
+            should = (not checking) and (cache is None or (now - last_done) > 3.0)
+            if should:
+                self._gpu_checking = True
+                self._gpu_last_started = now
+            out = dict(cache) if isinstance(cache, dict) else None
+        if should:
+            threading.Thread(target=self._gpu_probe_worker, name='sky-gpu-probe', daemon=True).start()
+        if out is None:
+            return {'available': False, 'backend': 'cpu', 'checking': True, 'reason': '正在后台检测显卡/CUDA 环境…', 'external': {'available': False, 'checking': True, 'reason': '正在后台检测外部 CUDA 环境…'}}
+        if getattr(self, '_gpu_checking', False):
+            out['checking'] = True
+            ext = dict(out.get('external') or {}); ext['checking'] = True; out['external'] = ext
+        return out
+
     def bootstrap(self) -> dict[str, Any]:
         local_info: dict[str, Any] = {"available": False, "engine": "basic-pitch-onnx", "label": "本地 Basic Pitch（本机转谱）", "reason": "本地转谱组件不可用"}
         try:
@@ -130,13 +164,7 @@ class AppController:
             local_info = {"available": bool(st.get("available")), "engine": str(st.get("engine") or "basic-pitch-onnx"), "label": str(st.get("label") or "本地 Basic Pitch（本机转谱）"), "reason": str(st.get("reason") or "")}
         except Exception as exc:
             local_info["reason"] = str(exc)
-        try:
-            from . import gpu as _gpu_mod
-            _gpu_info = dict(_gpu_mod.detect_gpu())
-            try: _gpu_info["external"] = _gpu_mod.external_runtime()
-            except Exception: _gpu_info["external"] = {"available": False}
-        except Exception:
-            _gpu_info = None
+        _gpu_info = self._gpu_status_fast()
         return {
             "ok": True,
             "app": {"name": paths.APP_NAME, "version": paths.VERSION},

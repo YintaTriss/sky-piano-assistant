@@ -8,6 +8,21 @@
   <title>Sky弹琴助手 · 扒谱与自动演奏</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/styles.css">
+  <script>
+  (function(){
+    function skyCssRetry(tryNo){
+      var ok=false;
+      try{ for(var i=0;i<document.styleSheets.length;i++){var ss=document.styleSheets[i]; if((ss.href||"").indexOf("styles.css")>=0 && ss.cssRules && ss.cssRules.length>0){ok=true;break;}} }catch(e){ok=false;}
+      if(ok) return;
+      var links=document.querySelectorAll('link[rel="stylesheet"][href*="styles.css"]');
+      var old=links[links.length-1];
+      var link=document.createElement("link"); link.rel="stylesheet"; link.href="/styles.css?retry="+Date.now()+"-"+tryNo;
+      if(old && old.parentNode) old.parentNode.insertBefore(link,old.nextSibling); else document.head.appendChild(link);
+      if(tryNo<3) setTimeout(function(){skyCssRetry(tryNo+1);},1400);
+    }
+    window.addEventListener("load",function(){ skyCssRetry(0); });
+  })();
+  </script>
 </head>
 <body>
 <!-- 内联 SVG 图标库（离线、无外部资源） -->

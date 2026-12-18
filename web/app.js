@@ -1778,11 +1778,19 @@
       refreshLibrary({ preserveScroll: true });
     }
   }
-  async function refreshGpuBridgeStatus(showToast) {
+  async function refreshGpuBridgeStatus(showToast, silentRetry) {
     var el = $('gpu-bridge-desc'); if (!el) return;
     try {
       var b = await request('/api/bootstrap', { timeout: 20000 });
       var g = (b && b.engine && b.engine.gpu) || {}; var ext = g.external || {};
+      if (g.checking || ext.checking) {
+        el.textContent = '正在后台检测显卡/CUDA 环境…（不阻塞界面使用）';
+        if (!silentRetry) S.gpuProbeTries = 0;
+        S.gpuProbeTries = (S.gpuProbeTries || 0) + 1;
+        if (S.gpuProbeTries <= 12) { clearTimeout(S.gpuProbeTimer); S.gpuProbeTimer = setTimeout(function () { refreshGpuBridgeStatus(showToast, true); }, 800); }
+        return;
+      }
+      S.gpuProbeTries = 0;
       if (ext.available) {
         el.textContent = '已检测到外部官方 CUDA 环境：' + (ext.name || ext.python || 'NVIDIA GPU') + '。下次分离自动优先使用 GPU，失败仍会自动回退 CPU。';
       } else if (ext.python || ext.candidates && ext.candidates.length) {

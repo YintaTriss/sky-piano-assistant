@@ -1305,3 +1305,9 @@ code { font-family: var(--font-mono); }
 .long-audio-naming label { flex:1; min-width:140px; display:flex; flex-direction:column; gap:4px; font-size:11px; font-weight:800; color:#536796; }
 .long-audio-naming input { height:34px; padding:0 10px; border:1.5px solid rgba(90,124,255,.24); border-radius:10px; background:#fff; font-size:12px; color:#223a6a; outline:none; }
 .long-audio-naming input:focus { border-color:#6f90ff; box-shadow:0 0 0 3px rgba(90,124,255,.12); }
+
+/* GPU 轻量桥接说明可换行完整显示，不截断关键操作提示 */
+.gpu-pack-card { align-items: flex-start !important; }
+.gpu-pack-card .option-copy { padding-top: 1px; }
+.gpu-pack-card .option-desc { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.55; }
+.gpu-pack-card .gpu-bridge-actions { margin-top: 2px; }

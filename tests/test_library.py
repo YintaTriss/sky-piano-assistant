@@ -402,7 +402,7 @@ def test_add_generated_copies_bytes_indexes_and_returns_item(env):
     assert Path(song["path"]) == dst.resolve()
 
 
-def test_add_generated_same_title_overwrites_and_refreshes_player_song(env):
+def test_add_generated_same_title_creates_versioned_copy_and_refreshes_player_song(env):
     lib = _new_library(env)
     src1 = env.tmp / "out" / "v1.txt"
     _write_generated(src1, "第一版", _notes((0, "1Key0"), (200, "2Key1")))
@@ -412,23 +412,22 @@ def test_add_generated_same_title_overwrites_and_refreshes_player_song(env):
     assert old_song["events"] == [(0, ["Y"]), (200, ["U"])]
 
     src2 = env.tmp / "out" / "v2.txt"
-    # 包含需要归一化的键名与同毫秒和弦；覆盖同名目标
     v2_notes = _notes((0, "Key14"), (50, "3Key5"), (50, "1Key1"), (120, "2Key2"))
     bytes2 = _write_generated(src2, "第二版", v2_notes, author="新作者", bpm=88)
     time.sleep(0.01)
     item2 = lib.add_generated(src2, "同名曲")
-    assert item2["id"] == item1["id"] == "m:同名曲.txt"
-    assert item2["title"] == "第二版" and item2["author"] == "新作者"
+    assert item2["id"] == "m:同名曲（版本2）.txt"
+    assert item2["title"] == "同名曲（版本2）" and item2["author"] == "新作者"
     assert item2["noteCount"] == 4 and item2["durationMs"] == 120
     assert item2["addedAt"] >= item1["addedAt"]
-    assert (env.user / "同名曲.txt").read_bytes() == bytes2
-    assert lib.counts() == {"all": 4, "mine": 1, "favorites": 0, "skipped": 3}
-    assert [i["id"] for i in lib.list("mine")] == ["m:同名曲.txt"]
-    assert lib.get(item1["id"])["title"] == "第二版"
+    assert (env.user / "同名曲（版本2）.txt").is_file()
+    assert (env.user / "同名曲.txt").read_bytes() == src1.read_bytes()  # 旧版不被覆盖
+    assert lib.counts() == {"all": 5, "mine": 2, "favorites": 0, "skipped": 3}
+    assert set(i["id"] for i in lib.list("mine")) == {"m:同名曲.txt", "m:同名曲（版本2）.txt"}
+    assert lib.get(item1["id"])["title"] == "第一版"
     new_song = lib.get_player_song(item2["id"])
-    assert new_song["title"] == "第二版"
+    assert new_song["title"] == "同名曲（版本2）"
     assert new_song["events"] == [(0, ["/"]), (50, ["U", "H"]), (120, ["I"])]
-    # 旧的缓存副本不受影响，重新获取得到新数据
     assert old_song["events"] == [(0, ["Y"]), (200, ["U"])]
 
 
@@ -441,7 +440,8 @@ def test_add_generated_empty_title_uses_fallback_filename(env):
     assert item["title"] == "内部曲名"  # 曲名取谱面里的 name，文件名取 safe_filename(title)
     assert (env.user / "未命名曲谱.txt").is_file()
     item2 = lib.add_generated(src, "   ...   ")
-    assert item2["id"] == "m:未命名曲谱.txt"
+    assert item2["id"] == "m:未命名曲谱（版本2）.txt"
+    assert (env.user / "未命名曲谱.txt").is_file()
 
 
 def test_add_generated_missing_source_raises_and_leaves_library_unchanged(env):

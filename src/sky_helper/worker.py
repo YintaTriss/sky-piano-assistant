@@ -311,7 +311,24 @@ def main(payload_path: str) -> int:
         _clip_info = ""
         try:
             emit({"type": "stage", "stage": "prepare", "message": "正在获取音频（人声优先编曲）…"})
-            audio = _fetch.prepare_audio(payload.get("source") or "", _tmp, on_log=on_log, on_note=lambda m: on_step(m))
+            # 网络偶发被代理/防火墙临时拒绝（WinError 10013）时自动重试，避免一次抖动就整任务失败。
+            _audio_try = 0
+            while True:
+                _audio_try += 1
+                try:
+                    audio = _fetch.prepare_audio(payload.get("source") or "", _tmp, on_log=on_log, on_note=lambda m: on_step(m))
+                    break
+                except Exception as _dl_exc:
+                    _dl_txt = str(_dl_exc)
+                    _transient = any(_kw in _dl_txt for _kw in ("10013", "WinError 10013", "ConnectionReset", "Connection reset", "RemoteDisconnected", "timed out", "Timeout", "Temporary failure", "getaddrinfo failed", "10054"))
+                    if _transient and _audio_try < 3:
+                        emit({"type": "log", "message": "[network] 获取音频时网络暂时失败，%d 秒后自动重试（第 %d/3 次）…" % (2 * _audio_try, _audio_try + 1)})
+                        on_step("网络连接暂时被拒绝，正在自动重试（第 %d/3 次）…" % (_audio_try + 1))
+                        time.sleep(2.0 * _audio_try)
+                        continue
+                    if "10013" in _dl_txt or "WinError 10013" in _dl_txt:
+                        raise RuntimeError("获取音频失败：网络连接被系统、防火墙或代理软件暂时拒绝（WinError 10013）。已自动重试 3 次。请检查代理/VPN 是否开启或切换节点，稍后再试；也可以先把视频音频下载成 mp3/本地文件，选择本地文件导入扒谱。原始错误：%s" % _dl_txt[-500:])
+                    raise
             out_base = payload.get("outDir") or str(paths.default_output_dir())
             # 长歌单/循环纯享合集保护：用内置 ffmpeg 探测时长并支持自动裁剪单曲片段（不依赖 soundfile）。
             try:

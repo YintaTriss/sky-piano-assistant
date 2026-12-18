@@ -494,16 +494,40 @@ class Library:
         source = Path(txt_path)
         if not source.is_file():
             raise FileNotFoundError(f"找不到生成的琴谱文件：{source}")
-        filename = safe_filename(title) + ".txt"
-        destination = self.user_dir / filename
+        def _ver(base_t: str, n: int) -> str:
+            if n <= 1: return base_t
+            if base_t.endswith("）") and "（" in base_t:
+                head, _sep, tag = base_t.rpartition("（"); return "%s（%s·版本%d）" % (head, tag[:-1], n)
+            return "%s（版本%d）" % (base_t, n)
+        base_safe = safe_filename(title)
         with self._lock:
             self.user_dir.mkdir(parents=True, exist_ok=True)
+            n = 1; final_title = base_safe
+            while (self.user_dir / (safe_filename(final_title) + ".txt")).exists():
+                n += 1; final_title = _ver(base_safe, n)
+            filename = safe_filename(final_title) + ".txt"
+            destination = self.user_dir / filename
             fd, tmp_name = tempfile.mkstemp(
                 prefix=".sky-import-", suffix=".tmp", dir=str(self.user_dir)
             )
             os.close(fd)
             try:
-                shutil.copyfile(source, tmp_name)
+                # 首次导入保持字节原样；同名不同版本不覆盖旧谱，并把 TXT 内 name 同步为带版本号的新曲名。
+                raw_b = source.read_bytes()
+                if n > 1:
+                    try:
+                        _bom = raw_b[:2] == b"\xff\xfe"
+                        _txt_data = raw_b.decode("utf-16" if _bom else "utf-8-sig")
+                        _arr = json.loads(_txt_data)
+                        if isinstance(_arr, list) and _arr and isinstance(_arr[0], dict):
+                            _arr[0]["name"] = final_title
+                            _out_txt = json.dumps(_arr, ensure_ascii=False)
+                            _enc_bytes = _out_txt.encode("utf-16le") if _bom else _out_txt.encode("utf-8")
+                            raw_b = (b"\xff\xfe" if _bom else b"") + _enc_bytes
+                    except Exception:
+                        pass
+                with open(tmp_name, "wb") as _fh:
+                    _fh.write(raw_b)
                 os.replace(tmp_name, destination)
             except Exception:
                 try:

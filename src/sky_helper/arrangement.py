@@ -56,6 +56,32 @@ def _q(t: float) -> int:
     return int(round(float(t) * 1000.0 / 125.0) * 125)
 
 
+def _versioned_title(base_title: str, n: int) -> str:
+    """为重复曲名生成可读版本后缀：指纹（自动和弦版）→ 指纹（自动和弦版·版本2）。"""
+    if n <= 1: return base_title
+    if base_title.endswith("）") and "（" in base_title:
+        head, _sep, tag = base_title.rpartition("（")
+        return "%s（%s·版本%d）" % (head, tag[:-1], n)
+    return "%s（版本%d）" % (base_title, n)
+
+def _unique_output_title(out_dir: Any, title: str) -> str:
+    """输出文件与用户曲库已有同名谱时自动追加版本号，保留旧版本而不会覆盖。"""
+    from pathlib import Path as _P
+    roots = [_P(out_dir)]
+    try:
+        from . import paths as _paths
+        roots.append(_paths.user_dir() / "library")
+    except Exception:
+        pass
+    if not any((root / (title + ".txt")).exists() for root in roots): return title
+    n = 2
+    while True:
+        cand = _versioned_title(title, n)
+        if not any((root / (cand + ".txt")).exists() for root in roots): return cand
+        n += 1
+        if n > 9999: raise ArrangementError("无法为曲谱生成唯一文件名")
+
+
 def _sanitize(name: str) -> str:
     s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name or "")).strip(" .")
     return (s[:120] or "未命名曲谱")
@@ -585,6 +611,7 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         if on_stage: on_stage("正在编排" + lead_label + "旋律、低音与高音伴奏…")
         base = _sanitize(name or Path(str(audio_path)).stem or "未命名曲谱")
         title = base + TITLE_SUFFIX[(MODE_INST_AUTO if effective_mode == MODE_AUTO else MODE_INST_CONT) if auto_fallback else mode]
+        title = _unique_output_title(out_dir, title)
         final, built = _build_sheet(vocal_raw, bass_notes, other_notes, effective_mode, title, author, transcribed)
         built["stats"]["mode"] = mode
         built["stats"]["lead"] = lead_label

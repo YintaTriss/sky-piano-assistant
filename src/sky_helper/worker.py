@@ -332,7 +332,26 @@ def main(payload_path: str) -> int:
                 _dur_s = _probe_audio_duration(audio)
                 _clip_info = ""
                 if _dur_s and _dur_s > 12.0 * 60.0:
-                    if bool(payload.get("allowLongArrangement")):
+                    _cust_s = payload.get("clipStartMs"); _cust_e = payload.get("clipEndMs")
+                    if _cust_s is not None or _cust_e is not None:
+                        try:
+                            _ff = _ffmpeg_exe()
+                            _start_s = max(0.0, (float(_cust_s) if _cust_s is not None else 0.0) / 1000.0)
+                            _end_s = min(float(_dur_s), (float(_cust_e) if _cust_e is not None else (_start_s + 250.0)) / 1000.0)
+                            if _end_s - _start_s < 10.0: raise RuntimeError("结束时间必须比开始时间至少晚 10 秒")
+                            if _start_s >= float(_dur_s) - 5.0: raise RuntimeError("开始时间超出了音频总时长")
+                            _target_s = _end_s - _start_s
+                            _clip_path = str(Path(str(audio)).with_name("auto_clip_single.wav"))
+                            _cp = _sp.run([_ff, "-hide_banner", "-loglevel", "error", "-y", "-ss", "%.3f" % _start_s, "-t", "%.3f" % _target_s, "-i", str(audio), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", _clip_path], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=180, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                            if _cp.returncode != 0 or not os.path.isfile(_clip_path) or os.path.getsize(_clip_path) < 4096: raise RuntimeError("ffmpeg 裁剪失败：" + (_cp.stderr or b"").decode("utf-8", errors="replace")[-300:])
+                            audio = _clip_path
+                            def _fmt_ts(_s):
+                                _s = int(round(_s)); return "%02d:%02d" % (_s // 60, _s % 60)
+                            _clip_info = "超长音频按指定时间段裁剪：原 %s（%.1f 分钟）→ 截取 %s–%s 的 %s 片段重新编曲（超长视频，串烧目前扒谱效果无法保证）" % (_fmt_ts(_dur_s), _dur_s / 60.0, _fmt_ts(_start_s), _fmt_ts(_end_s), _fmt_ts(_target_s))
+                            emit({"type": "log", "message": "[arrange] " + _clip_info})
+                        except Exception as clip_exc:
+                            raise RuntimeError("按指定时间段裁剪超长音频失败：%s。请检查填写的时间范围（超长视频，串烧目前扒谱效果无法保证）。" % clip_exc)
+                    elif bool(payload.get("allowLongArrangement")):
                         _clip_info = "超长音频：按你的选择整段编曲（约 %.1f 分钟；超长视频，串烧目前扒谱效果无法保证）" % (_dur_s / 60.0)
                         emit({"type": "log", "message": "[arrange] " + _clip_info})
                     elif bool(payload.get("autoClipLong")):
@@ -364,7 +383,8 @@ def main(payload_path: str) -> int:
                         return 1
             except Exception:
                 raise
-            r = ARR.arrange_song(str(audio), out_dir=out_base, name=payload.get("name") or None, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, density=str(payload.get("arrangementDensity") or "balanced"), on_stage=on_step, on_progress=on_progress, on_log=on_log)
+            _arr_name = payload.get("name") or ("长音频单曲片段" if _clip_info else None)
+            r = ARR.arrange_song(str(audio), out_dir=out_base, name=_arr_name, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, density=str(payload.get("arrangementDensity") or "balanced"), on_stage=on_step, on_progress=on_progress, on_log=on_log)
         finally:
             try: shutil.rmtree(_tmp, ignore_errors=True)
             except Exception: pass

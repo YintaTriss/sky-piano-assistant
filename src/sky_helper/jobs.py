@@ -106,6 +106,16 @@ def _clean_text(v: Any, max_len: int) -> str:
     return s[:max_len]
 
 
+def _normalize_clip_ms(v: Any) -> int | None:
+    if v is None or v == "": return None
+    try:
+        x = float(v)
+        if x != x or x < 0: return None
+        return int(round(x))
+    except Exception:
+        return None
+
+
 def normalize_request(req: Any) -> dict[str, Any]:
     """把 HTTP 请求体校验/归一化成 worker 可用的 payload。抛 JobError。"""
     if not isinstance(req, dict):
@@ -195,6 +205,8 @@ def normalize_request(req: Any) -> dict[str, Any]:
         "arrangementDensity": arrangement_density,
         "autoClipLong": _as_bool(req.get("autoClipLong")),
         "allowLongArrangement": _as_bool(req.get("allowLongArrangement")),
+        "clipStartMs": _normalize_clip_ms(req.get("clipStartMs")),
+        "clipEndMs": _normalize_clip_ms(req.get("clipEndMs")),
     }
 
 

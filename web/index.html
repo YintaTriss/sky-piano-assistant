@@ -646,9 +646,14 @@
     <p class="long-audio-desc">检测到音频时长约 <strong id="long-audio-duration">—</strong>，超过单曲建议长度 12 分钟。</p>
     <div class="long-audio-warning">超长视频，串烧目前扒谱效果无法保证。</div>
     <ul class="long-audio-notes">
-      <li><strong>单曲循环很久的歌单：</strong>可以点“让软件帮我剪成单曲”，软件会自动跳过前奏静音、截取约 4 分钟的单曲片段再扒谱。</li>
-      <li><strong>串烧 / 多首纯享合集：</strong>软件只能从整段里截取其中一段，可能不是你要的那一首，效果无法保证；建议先手动剪出目标单曲的 3–6 分钟片段，再用本地音频导入。</li>
+      <li><strong>单曲循环很久的歌单：</strong>可以点“让软件帮我剪成单曲”，软件会优先按你填写的时间段裁剪；不填写时仅跳过前奏静音、截取开头约 4 分 10 秒再扒谱。</li>
+      <li><strong>串烧 / 多首纯享合集：</strong>软件无法自动判断哪一段是指定歌名的那一首，自动截取开头片段很可能截到别的歌（听感“完全不像原曲”）；请填写准确时间段，或先手动剪出目标单曲的 3–6 分钟片段再用本地音频导入。</li>
     </ul>
+    <div class="long-audio-manual">
+      <div class="long-audio-manual-title">如果知道目标歌曲在视频里的位置（可拖动视频进度条查看），可以填写时间段精确裁剪：</div>
+      <div class="long-audio-range-row"><label>开始时间 <input type="text" id="long-audio-start" placeholder="分:秒，如 12:30" autocomplete="off"></label><span class="long-audio-range-sep">→</span><label>结束时间 <input type="text" id="long-audio-end" placeholder="分:秒，如 16:40" autocomplete="off"></label></div>
+      <div class="long-audio-manual-hint">不填写时：软件只跳过前段静音并截取开头约 4 分 10 秒；多曲歌单/串烧开头未必是目标歌，可能截到别的歌或串烧片段。也可先在左侧“曲名”填好目标歌名再点下方按钮，生成的琴谱会用该名称命名。</div>
+    </div>
     <div class="meta-modal-actions long-audio-actions">
       <button type="button" class="meta-btn" id="long-audio-whole" title="仍然整段编曲，效果无法保证">仍然整段继续</button>
       <button type="button" class="meta-btn" id="long-audio-cancel">先不剪，我自己处理</button>

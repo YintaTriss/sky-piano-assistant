@@ -1774,6 +1774,22 @@
     } catch (err) { toast('启动 GPU 环境安装失败：' + (err && err.message ? err.message : err), 'error'); }
     finally { if (btn) btn.disabled = false; }
   }
+  function parseTimeToMs(text) {
+    var s = String(text || '').trim(); if (!s) return null;
+    var parts = s.split(':').map(function (x) { return Number(x); });
+    if (parts.some(function (x) { return !isFinite(x) || x < 0; })) return NaN;
+    var sec = 0; if (parts.length === 1) sec = parts[0]; else if (parts.length === 2) sec = parts[0] * 60 + parts[1]; else if (parts.length === 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2]; else return NaN;
+    return Math.round(sec * 1000);
+  }
+  function readLongAudioRange() {
+    var rawS = ($('long-audio-start') || {}).value || '', rawE = ($('long-audio-end') || {}).value || '';
+    if (!rawS.trim() && !rawE.trim()) return {};
+    var s = parseTimeToMs(rawS), e = parseTimeToMs(rawE);
+    if (s === null || e === null) throw new Error('请同时填写开始时间和结束时间（格式如 12:30）；不裁剪则两项都留空');
+    if (isNaN(s) || isNaN(e)) throw new Error('时间格式不正确，请用 分:秒，例如 12:30');
+    if (e - s < 10000) throw new Error('结束时间必须比开始时间至少晚 10 秒');
+    return { clipStartMs: s, clipEndMs: e };
+  }
   function formatLongDuration(ms) {
     var s = Math.max(0, Math.round((Number(ms) || 0) / 1000)); var m = Math.floor(s / 60); var r = s % 60;
     return m + ' 分 ' + (r < 10 ? '0' : '') + r + ' 秒';
@@ -1781,12 +1797,17 @@
   function openLongAudioDialog(err) {
     var m = $('long-audio-modal'), d = $('long-audio-duration'); if (!m) return;
     if (d) d.textContent = formatLongDuration(err && err.durationMs);
+    var st = $('long-audio-start'), en = $('long-audio-end'); if (st) st.value = ''; if (en) en.value = '';
     m.hidden = false; S.longAudioOpen = true;
   }
   function closeLongAudioDialog() { var m = $('long-audio-modal'); if (m) m.hidden = true; S.longAudioOpen = false; }
   async function resubmitLongAudio(flags) {
     var base = S.lastJobReq; if (!base || S.submitting) return;
-    var req = Object.assign({}, base, flags); closeLongAudioDialog(); S.submitting = true; syncTranscribeButtons();
+    var range = {};
+    if (flags.autoClipLong) { try { range = readLongAudioRange(); } catch (rerr) { toast(rerr.message || String(rerr), 'warn', { ttl: 4200 }); return; } }
+    var req = Object.assign({}, base, flags, range);
+    var curName = $('song-name') ? $('song-name').value.trim() : ''; if (curName) req.name = curName;
+    closeLongAudioDialog(); S.submitting = true; syncTranscribeButtons();
     try {
       var data = await request('/api/transcribe', { method: 'POST', body: req, timeout: 20000 });
       if (!data.ok) throw apiError(data, '提交扒谱任务失败');

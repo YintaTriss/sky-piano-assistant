@@ -398,7 +398,7 @@ def main(payload_path: str) -> int:
             except Exception:
                 raise
             _arr_name = payload.get("name") or ("长音频单曲片段" if _clip_info else None)
-            r = ARR.arrange_song(str(audio), out_dir=out_base, name=_arr_name, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, density=str(payload.get("arrangementDensity") or "balanced"), on_stage=on_step, on_progress=on_progress, on_log=on_log)
+            r = ARR.arrange_song(str(audio), out_dir=out_base, name=_arr_name, author=str(payload.get("author") or ""), transcribed=str(payload.get("transcribed") or ""), mode=arrangement_mode, density=str(payload.get("arrangementDensity") or "balanced"), melody_only=bool(payload.get("vocalClean")), on_stage=on_step, on_progress=on_progress, on_log=on_log)
         finally:
             try: shutil.rmtree(_tmp, ignore_errors=True)
             except Exception: pass

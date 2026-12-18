@@ -207,6 +207,7 @@ def normalize_request(req: Any) -> dict[str, Any]:
         "allowLongArrangement": _as_bool(req.get("allowLongArrangement")),
         "clipStartMs": _normalize_clip_ms(req.get("clipStartMs")),
         "clipEndMs": _normalize_clip_ms(req.get("clipEndMs")),
+        "vocalClean": _as_bool(req.get("vocalClean")),
     }
 
 
@@ -242,6 +243,9 @@ class TranscriptionJobs:
         self._done = threading.Event()
         self._done.set()
         self._watcher: threading.Thread | None = None
+        self._pending: list[dict[str, Any]] = []
+        self._shutting_down = False
+        self._queue_delay = 0.8
 
     # ------------------------------------------------------------------ 启动
     def _default_spawn(self, payload_path: Path, log_path: Path, job_dir: Path) -> subprocess.Popen:
@@ -271,6 +275,48 @@ class TranscriptionJobs:
         finally:
             log_fh.close()
         return proc
+
+    def enqueue(self, req: Any) -> dict[str, Any]:
+        """提交任务：空闲时立即开始，正在运行时进入 FIFO 队列依次自动执行。"""
+        if not isinstance(req, dict):
+            raise JobError("BAD_REQUEST", "请求格式不正确")
+        req_copy = copy.deepcopy(req)
+        normalize_request(req_copy)  # 提前校验，排队失败立即反馈
+        with self._lock:
+            if self._job is not None and self._job["state"] == "running":
+                qid = time.strftime("%Y%m%d-%H%M%S") + "-q-" + uuid.uuid4().hex[:6]
+                name = str(req_copy.get("name") or "").strip() or "未命名曲谱"
+                item = {"id": qid, "state": "queued", "name": name, "title": name, "stage": "prepare", "stageMessage": "排队等待中…", "createdAt": int(time.time() * 1000)}
+                self._pending.append({"id": qid, "req": req_copy, "public": item})
+                return copy.deepcopy(item)
+        return self.start(req_copy)
+
+    def queue_info(self) -> dict[str, Any]:
+        with self._lock:
+            running = self._job is not None and self._job["state"] == "running"
+            pending = [copy.deepcopy(p["public"]) for p in self._pending]
+            active = self._public(self._job) if running else None
+            return {"running": running, "active": active, "activeName": (active or {}).get("name") or "", "pending": pending, "pendingCount": len(pending), "remaining": len(pending) + (1 if running else 0)}
+
+    def _start_next_pending(self) -> None:
+        if self._shutting_down:
+            return
+        time.sleep(self._queue_delay)
+        with self._lock:
+            if self._shutting_down or (self._job is not None and self._job["state"] == "running"):
+                return
+            if not self._pending:
+                return
+            nxt = self._pending.pop(0)
+            req = nxt["req"]
+        try:
+            self.start(req)
+        except Exception as exc:
+            # 下一个任务启动器异常时记录为失败占位，继续尝试后续任务
+            failed = {"id": nxt.get("id") or "queued", "state": "error", "name": nxt["public"].get("name") or "未命名曲谱", "stageMessage": "无法启动转谱进程", "error": {"message": "无法启动排队的转谱任务：%s" % exc, "hints": [], "detail": ""}}
+            with self._lock:
+                self._job = failed; self._proc = None; self._done.set()
+            self._start_next_pending()
 
     def start(self, req: Any) -> dict[str, Any]:
         payload = normalize_request(req)
@@ -487,6 +533,9 @@ class TranscriptionJobs:
                 job["result"] = None
             self._proc = None
         self._done.set()
+        # 队列自动衔接：当前任务结束后（留一点轮询时间让界面读到 done/error）自动开始下一个
+        if not self._shutting_down and self._pending:
+            threading.Thread(target=self._start_next_pending, name="sky-job-next", daemon=True).start()
 
     # ------------------------------------------------------------------ 查询/取消
     def _public(self, job: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -529,6 +578,7 @@ class TranscriptionJobs:
 
     def shutdown(self) -> None:
         with self._lock:
+            self._shutting_down = True
             job = self._job
             proc = job.get("_proc") if job else None
             if job is not None and job["state"] == "running":

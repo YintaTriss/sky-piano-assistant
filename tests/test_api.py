@@ -85,6 +85,7 @@ def app(tmp_path, monkeypatch):
     try:
         yield ctx
     finally:
+        ctrl.jobs.shutdown()
         httpd.shutdown()
         httpd.server_close()
         try:
@@ -309,7 +310,7 @@ def test_job_cancel_endpoint(tmp_path, monkeypatch):
         st, d = call(base, "POST", "/api/transcribe", {"source": str(FIXTURE_MIDI), "name": "取消", "outDir": str(tmp_path / "o")})
         assert d["ok"] and d["job"]["state"] == "running"
         st, d2 = call(base, "POST", "/api/transcribe", {"source": str(FIXTURE_MIDI), "name": "再来", "outDir": str(tmp_path / "o")})
-        assert d2["ok"] is False and d2["error"]["code"] == "BUSY"
+        assert d2["ok"] is True and d2["job"]["state"] == "queued"
         time.sleep(0.25)
         t0 = time.monotonic()
         st, d = call(base, "POST", "/api/job/cancel")

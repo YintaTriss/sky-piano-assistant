@@ -36,7 +36,7 @@
     return null;
   }
   function saveRequestPrefs(req) {
-    try { window.localStorage.setItem(STORE_LAST_REQUEST, JSON.stringify({ exportPng: !!req.exportPng, pianoOnly: !!req.pianoOnly, preview: !!req.preview, alwaysLocal: !!req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced', vocalStyle: normalizeArrStyle(($('opt-vocal-style') || {}).value), instrumentStyle: normalizeArrStyle(($('opt-instrument-style') || {}).value) })); } catch (e) { /* ignore */ }
+    try { window.localStorage.setItem(STORE_LAST_REQUEST, JSON.stringify({ exportPng: !!req.exportPng, pianoOnly: !!req.pianoOnly, preview: !!req.preview, alwaysLocal: !!req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced', vocalClean: req.vocalClean === true, vocalStyle: normalizeArrStyle(($('opt-vocal-style') || {}).value), instrumentStyle: normalizeArrStyle(($('opt-instrument-style') || {}).value) })); } catch (e) { /* ignore */ }
   }
   function arrangementParts(mode) {
     var m = String(mode || '');
@@ -84,6 +84,7 @@
       setArrangementMode(p.arrangement);
     } else { if (vs) vs.value = normalizeArrStyle(p.vocalStyle); if (is) is.value = normalizeArrStyle(p.instrumentStyle); syncArrangementUI(); }
     var dens = $('opt-arrangement-density'); if (dens) dens.value = normalizeArrDensity(p.arrangementDensity);
+    var vc = $('opt-vocal-clean'); if (vc) vc.value = p.vocalClean === true ? 'clean' : 'full';
   }
 
   var S = {
@@ -109,6 +110,7 @@
     skyKnown: false,
     noticeAt: undefined,
     job: null,
+    queue: null,
     jobKnown: false,
     jobReqPrefs: loadRequestPrefs(),
     engineLocal: null,
@@ -667,11 +669,13 @@
     var btn = $('btn-transcribe');
     if (!btn) return;
     var running = !!(S.job && S.job.state === 'running');
-    var busy = running || S.submitting;
+    var queued = !!(S.queue && Number(S.queue.pendingCount) > 0);
+    var busy = !!S.submitting;
     btn.disabled = busy;
     btn.classList.toggle('is-busy', busy);
+    btn.title = (running || queued) ? '当前任务不会中断；提交后会进入 FIFO 队列，前一个结束后自动开始' : '开始扒谱（可连续提交多个任务排队）';
     var label = $('btn-transcribe-text');
-    if (label) label.textContent = busy ? (S.submitting && !running ? '正在提交…' : '正在扒谱…') : '开始扒谱';
+    if (label) label.textContent = busy ? '正在提交…' : ((running || queued) ? '加入扒谱队列' : '开始扒谱');
     var pick = $('btn-pick-file');
     if (pick) pick.disabled = S.uploading || S.submitting || !!S.pickBusy;
     var outBtn = $('btn-pick-outdir');
@@ -864,6 +868,7 @@
       alwaysLocal: !!alwaysLocal,
       arrangement: arrangement,
       arrangementDensity: arrangementDensity,
+      vocalClean: !!($('opt-vocal-clean') && $('opt-vocal-clean').value === 'clean'),
       pitchLevel: pitchLevel,
       maxPoly: maxPoly,
       grid: grid,
@@ -887,7 +892,6 @@
   async function handleSubmit(e) {
     if (e) e.preventDefault();
     if (S.submitting) return;
-    if (S.job && S.job.state === 'running') return;
     if (S.uploading) { toast('文件正在导入中，请稍候片刻再开始扒谱。', 'info'); return; }
     var req = collectRequest();
     if (!req.source) {
@@ -904,6 +908,14 @@
       var data = await request('/api/transcribe', { method: 'POST', body: req, timeout: 20000 });
       if (!data.ok) throw apiError(data, '提交扒谱任务失败');
       S.submitting = false;
+      if (data.job && data.job.state === 'queued') {
+        S.jobReqPrefs = { exportPng: req.exportPng, pianoOnly: req.pianoOnly, preview: req.preview, alwaysLocal: req.alwaysLocal, arrangement: req.arrangement || 'auto_chord', arrangementDensity: req.arrangementDensity || 'balanced', vocalClean: req.vocalClean === true, vocalStyle: (($('opt-vocal-style') || {}).value) || 'auto_chord', instrumentStyle: (($('opt-instrument-style') || {}).value) || 'auto_chord' };
+        saveRequestPrefs(req); syncTranscribeButtons(); pollJobNow();
+        var pendingNow = (S.queue && S.queue.pendingCount) ? (Number(S.queue.pendingCount) + 1) : null;
+        toast('已加入扒谱队列：' + (data.job.name || '未命名曲谱') + '。当前任务完成后会自动开始下一首，无需等待。', 'success', { ttl: 4200 });
+        try { var ta = $('source-input'); if (ta) ta.value = ''; } catch (e) {}
+        return;
+      }
       S.cancelling = false;
       S.logsOpen = false;
       S.lastLogsText = '';
@@ -957,6 +969,18 @@
     }
   }
 
+  function renderQueuePanel(queue) {
+    var panel = $('job-queue-panel'); if (!panel) return;
+    var pending = (queue && Array.isArray(queue.pending)) ? queue.pending : [];
+    if (!pending.length) { panel.hidden = true; panel.innerHTML = ''; return; }
+    var running = !!(queue && queue.running);
+    var html = '<div class="job-queue-head"><span>扒谱队列</span><span class="job-queue-count">' + (running ? '进行中 1 个 · ' : '') + '等待 ' + pending.length + ' 个</span></div>';
+    for (var i = 0; i < pending.length; i++) {
+      var it = pending[i] || {};
+      html += '<div class="job-queue-item"><span class="job-queue-num">' + (i + 1) + '</span><span class="job-queue-name">' + esc(it.title || it.name || '未命名曲谱') + '</span><span class="job-queue-state">等待中</span></div>';
+    }
+    panel.hidden = false; panel.innerHTML = html;
+  }
   function normalizeJob(j) {
     var raw = j && typeof j === 'object' ? j : {};
     var state = ['running', 'done', 'error', 'cancelled'].indexOf(raw.state) >= 0 ? raw.state : 'running';
@@ -1025,8 +1049,10 @@
       if (!data.ok) throw apiError(data, '获取任务状态失败');
       S.jobKnown = true;
       S.jobFailures = 0;
+      S.queue = data.queue || null; renderQueuePanel(S.queue);
       applyJob(data.job || null, { fromPoll: true });
-      if (S.job && S.job.state === 'running') scheduleJobPoll(document.hidden ? 1100 : 350);
+      syncTranscribeButtons();
+      if ((S.job && S.job.state === 'running') || (S.queue && Number(S.queue.pendingCount) > 0)) scheduleJobPoll(document.hidden ? 1100 : 350);
     } catch (err) {
       S.jobInFlight = false;
       S.jobFailures++;
@@ -1798,6 +1824,7 @@
     var m = $('long-audio-modal'), d = $('long-audio-duration'); if (!m) return;
     if (d) d.textContent = formatLongDuration(err && err.durationMs);
     var st = $('long-audio-start'), en = $('long-audio-end'); if (st) st.value = ''; if (en) en.value = '';
+    var ln = $('long-audio-name'), la = $('long-audio-author'); if (ln) ln.value = ($('song-name') ? $('song-name').value : '') || ''; if (la) la.value = ($('song-author') ? $('song-author').value : '') || '';
     m.hidden = false; S.longAudioOpen = true;
   }
   function closeLongAudioDialog() { var m = $('long-audio-modal'); if (m) m.hidden = true; S.longAudioOpen = false; }
@@ -1806,12 +1833,17 @@
     var range = {};
     if (flags.autoClipLong) { try { range = readLongAudioRange(); } catch (rerr) { toast(rerr.message || String(rerr), 'warn', { ttl: 4200 }); return; } }
     var req = Object.assign({}, base, flags, range);
-    var curName = $('song-name') ? $('song-name').value.trim() : ''; if (curName) req.name = curName;
+    var curName = $('long-audio-name') ? $('long-audio-name').value.trim() : (($('song-name') && $('song-name').value.trim()) || '');
+    if (curName) { req.name = curName; if ($('song-name')) $('song-name').value = curName; }
+    var curAuthor = $('long-audio-author') ? $('long-audio-author').value.trim() : (($('song-author') && $('song-author').value.trim()) || '');
+    if (curAuthor) { req.author = curAuthor; if ($('song-author')) $('song-author').value = curAuthor; }
     closeLongAudioDialog(); S.submitting = true; syncTranscribeButtons();
     try {
       var data = await request('/api/transcribe', { method: 'POST', body: req, timeout: 20000 });
       if (!data.ok) throw apiError(data, '提交扒谱任务失败');
-      S.submitting = false; S.cancelling = false; S.logsOpen = false; S.lastLogsText = ''; S.lastJobId = null; S.jobPhase = 'idle';
+      S.submitting = false; S.cancelling = false;
+      if (data.job && data.job.state === 'queued') { syncTranscribeButtons(); pollJobNow(); toast('已加入扒谱队列：' + (data.job.name || '未命名曲谱'), 'success', { ttl: 3200 }); return; }
+      S.logsOpen = false; S.lastLogsText = ''; S.lastJobId = null; S.jobPhase = 'idle';
       applyJob(data.job || null, { freshlySubmitted: true }); scheduleJobPoll(330); scrollRailIntoView();
       toast(flags.autoClipLong ? '已选择自动剪成单曲并重新开始扒谱' : '已选择仍然整段继续，超长视频/串烧效果无法保证', 'info', { ttl: 3600 });
     } catch (err) { S.submitting = false; toast('重新提交失败：' + (err && err.message ? err.message : err), 'error'); syncTranscribeButtons(); pollJobNow(); }

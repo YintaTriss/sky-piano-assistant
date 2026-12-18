@@ -345,7 +345,7 @@ def _thin_instrumental_notes(final: list[tuple[int, int]], density: str) -> list
             for k in kept: out.append((int(t), int(k)))
     return out
 
-def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author: str = "", transcribed: str = "", mode: str = MODE_AUTO, density: str = "balanced",
+def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author: str = "", transcribed: str = "", mode: str = MODE_AUTO, density: str = "balanced", melody_only: bool = False,
                  on_stage: Callable[[str], None] | None = None, on_progress: Callable[[Any, Any, Any], None] | None = None,
                  on_log: Callable[[str], None] | None = None) -> dict[str, Any]:
     """完整的人声优先编曲；返回与 m2s_skill.pipeline.run 包络相近的 dict 供 worker 上报。"""
@@ -421,6 +421,17 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
         built["stats"]["lead"] = lead_label
         built["stats"]["vocalSensitiveAdded"] = int(vocal_extra_added)
         built["stats"]["bassRange"] = "28-52"; built["stats"]["bassChromaticSnap"] = True
+        if melody_only and not inst_path:
+            # 清唱优先：只保留人声主旋律，去掉全部低音/自动和弦/高音伴奏，适合判断旋律线是否清晰。
+            clean: list[tuple[int, int]] = []; lastk: dict[int, int] = {}
+            for _t, _k in sorted(vocal_raw, key=lambda x: (int(x[0]), int(x[1]))):
+                if int(_k) in lastk and int(_t) - lastk[int(_k)] < 300: continue
+                clean.append((int(_t), int(_k))); lastk[int(_k)] = int(_t)
+            final = clean
+            built["stats"]["layers"] = {"vocal": len(clean)}
+            built["stats"]["melodyOnly"] = True
+            built["stats"]["out_notes"] = len(clean)
+            built["song"][0]["songNotes"] = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
         if inst_path:
             before_n = len(final)
             final = _thin_instrumental_notes(final, density_mode)

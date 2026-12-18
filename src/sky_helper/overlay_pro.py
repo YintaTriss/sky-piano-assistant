@@ -132,6 +132,7 @@ class OverlaySnapshot:
     song_id: str = ""
     playback_speed: float = 1.0
     play_mode: str = "once"
+    job_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -153,7 +154,21 @@ class OverlayView:
     pause_label: str = "播放"
 
 
-def parse_overlay_payload(payload: Any) -> OverlaySnapshot:
+def _job_badge(job_payload: Any) -> str:
+    if not isinstance(job_payload, dict): return ""
+    q = job_payload.get("queue") if isinstance(job_payload.get("queue"), dict) else {}
+    pending = q.get("pending") if isinstance(q.get("pending"), list) else []
+    running = bool(q.get("running"))
+    if running:
+        return "扒谱中 剩%d个" % (len(pending) + 1)
+    if pending:
+        return "扒谱排队 %d个" % len(pending)
+    job = job_payload.get("job")
+    if isinstance(job, dict) and job.get("state") == "running":
+        return "扒谱中 剩1个"
+    return ""
+
+def parse_overlay_payload(payload: Any, job_payload: Any = None) -> OverlaySnapshot:
     snap = base.parse_player_payload(payload)
     raw = payload if isinstance(payload, dict) else {}
     pl = raw.get("player") if isinstance(raw.get("player"), dict) else {}
@@ -173,7 +188,7 @@ def parse_overlay_payload(payload: Any) -> OverlaySnapshot:
     if mode not in MODE_LABELS:
         mode = "once"
     title = base.truncate_title(snap.title, 36)
-    return OverlaySnapshot(state=state, title=title, position_ms=int(snap.position_ms), duration_ms=int(snap.duration_ms), song_id=str(pl.get("songId") or ""), playback_speed=speed, play_mode=mode)
+    return OverlaySnapshot(state=state, title=title, position_ms=int(snap.position_ms), duration_ms=int(snap.duration_ms), song_id=str(pl.get("songId") or ""), playback_speed=speed, play_mode=mode, job_text=_job_badge(job_payload))
 
 
 def compute_overlay_view(snap: OverlaySnapshot | None, *, dismissed: bool = False, seek_preview_ms: int | None = None) -> OverlayView:
@@ -190,6 +205,8 @@ def compute_overlay_view(snap: OverlaySnapshot | None, *, dismissed: bool = Fals
     if dur > 0:
         pos = min(pos, dur)
     time_text = _fmt_time(pos) + " / " + _fmt_time(dur)
+    if getattr(snap, "job_text", ""):
+        time_text += " · " + snap.job_text
     prog = _clamp01(pos / dur) if dur > 0 else 0.0
     title = snap.title or ("Sky弹琴助手" if not active else "未命名曲目")
     pause_label = "继续" if paused else ("暂停" if active else "开始")
@@ -533,7 +550,12 @@ class OverlayBar:
     def _safe_poll(self) -> None:
         try:
             payload = _http_json(base.endpoint_url(self.base_url, "/api/player"), None, self._get_timeout)
-            snap = parse_overlay_payload(payload)
+            job_payload = None
+            try:
+                job_payload = _http_json(base.endpoint_url(self.base_url, "/api/job"), None, self._get_timeout)
+            except Exception:
+                job_payload = None
+            snap = parse_overlay_payload(payload, job_payload)
         except Exception as exc:
             self.last_poll_error = str(exc)[:160]
             now = time.monotonic()
@@ -747,7 +769,9 @@ class OverlayBar:
             if note_font: _draw_text(mem, "♪", ART_RECT, note_font, C_TITLE, _WM["DT_CENTER"] | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_NOPREFIX"])
             # 3) 标题、状态点/文字、时间
             tf = self._fonts.get("title"); sf = self._fonts.get("small"); stf = self._fonts.get("strong")
-            if tf: _draw_text(mem, view.title, TITLE_RECT, tf, C_TITLE, _WM["DT_LEFT"] | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_END_ELLIPSIS"] | _WM["DT_NOPREFIX"])
+            if tf: _draw_text(mem, view.title, (TITLE_RECT[0], TITLE_RECT[1], 244, TITLE_RECT[3]), tf, C_TITLE, _WM["DT_LEFT"] | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_END_ELLIPSIS"] | _WM["DT_NOPREFIX"])
+            if sf and view.mode_text:
+                _draw_text(mem, view.mode_text, (244, TITLE_RECT[1], TITLE_RECT[2], TITLE_RECT[3]), sf, C_SUBTLE, _WM["DT_RIGHT"] | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_NOPREFIX"])
             dot_col = acc_a if active else ((255, 171, 92) if view.state == "error" else C_MUTED)
             _dot(mem, DOT_CENTER[0], DOT_CENTER[1], 4, dot_col)
             if active: _dot(mem, DOT_CENTER[0] + 1, DOT_CENTER[1] - 1, 2, _blend(dot_col, (255, 255, 255), 0.55))

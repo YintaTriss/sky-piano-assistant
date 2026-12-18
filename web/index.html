@@ -183,6 +183,9 @@
                 <div class="arrangement-subrow"><span class="arrangement-sublabel">高音伴奏风格<small>配合人声主旋律的伴奏处理方式</small></span>
                   <select id="opt-vocal-style" class="option-select-control" aria-label="人声优先 · 高音伴奏风格"><option value="auto_chord">自动和弦高音（推荐）</option><option value="continuous_high">连续原声高音</option></select>
                 </div>
+                <div class="arrangement-subrow"><span class="arrangement-sublabel">人声编曲方式<small>伴奏太吵、听不清旋律时可选清唱优先，只保留主旋律；默认完整编曲</small></span>
+                  <select id="opt-vocal-clean" class="option-select-control" aria-label="人声优先 · 编曲方式"><option value="full">完整编曲（人声+低音+和弦）</option><option value="clean">清唱优先（只保留主旋律）</option></select>
+                </div>
               </div>
             </div>
             <div class="arrangement-group is-off" id="group-instrument-arrangement">
@@ -372,6 +375,7 @@
                 <div class="guide-foot"><svg class="icon"><use href="#i-shield"/></svg><span>默认 ≤15 分钟的音频会发送至 MuScriptor 公共转谱服务；超过 15 分钟自动在本机转谱；开启「始终使用本地转谱」后音频不会上传云端。其余处理均在本机完成。</span></div>
               </div>
             </section>
+            <div id="job-queue-panel" class="job-queue-panel" hidden></div>
             <div id="job-dynamic"></div>
           </div>
         </aside>
@@ -646,13 +650,17 @@
     <p class="long-audio-desc">检测到音频时长约 <strong id="long-audio-duration">—</strong>，超过单曲建议长度 12 分钟。</p>
     <div class="long-audio-warning">超长视频，串烧目前扒谱效果无法保证。</div>
     <ul class="long-audio-notes">
-      <li><strong>单曲循环很久的歌单：</strong>可以点“让软件帮我剪成单曲”，软件会优先按你填写的时间段裁剪；不填写时仅跳过前奏静音、截取开头约 4 分 10 秒再扒谱。</li>
+      <li><strong>单曲循环很久的歌单：</strong>可以点“让软件帮我剪成单曲”：软件会优先用旋律/和声自相似度检测重复周期，截取一个完整循环；只有检测不到循环时才退回“跳过前奏静音、取开头约 4 分 10 秒”。填写了下方时间段则始终以你填写的时间为准。</li>
       <li><strong>串烧 / 多首纯享合集：</strong>软件无法自动判断哪一段是指定歌名的那一首，自动截取开头片段很可能截到别的歌（听感“完全不像原曲”）；请填写准确时间段，或先手动剪出目标单曲的 3–6 分钟片段再用本地音频导入。</li>
     </ul>
+    <div class="long-audio-naming">
+      <label>曲名 <input type="text" id="long-audio-name" maxlength="80" placeholder="例如：指纹（建议填写，生成曲谱会用此名）" autocomplete="off"></label>
+      <label>作者 <input type="text" id="long-audio-author" maxlength="100" placeholder="可选" autocomplete="off"></label>
+    </div>
     <div class="long-audio-manual">
       <div class="long-audio-manual-title">如果知道目标歌曲在视频里的位置（可拖动视频进度条查看），可以填写时间段精确裁剪：</div>
       <div class="long-audio-range-row"><label>开始时间 <input type="text" id="long-audio-start" placeholder="分:秒，如 12:30" autocomplete="off"></label><span class="long-audio-range-sep">→</span><label>结束时间 <input type="text" id="long-audio-end" placeholder="分:秒，如 16:40" autocomplete="off"></label></div>
-      <div class="long-audio-manual-hint">不填写时：软件只跳过前段静音并截取开头约 4 分 10 秒；多曲歌单/串烧开头未必是目标歌，可能截到别的歌或串烧片段。也可先在左侧“曲名”填好目标歌名再点下方按钮，生成的琴谱会用该名称命名。</div>
+      <div class="long-audio-manual-hint">不填写时：先尝试自动识别单曲循环周期；识别不到才截取开头约 4 分 10 秒。多曲歌单/串烧开头未必是目标歌，可能截到别的歌；建议填写准确时间段。上方可给这次扒谱命名，生成曲谱会用该曲名。</div>
     </div>
     <div class="meta-modal-actions long-audio-actions">
       <button type="button" class="meta-btn" id="long-audio-whole" title="仍然整段编曲，效果无法保证">仍然整段继续</button>

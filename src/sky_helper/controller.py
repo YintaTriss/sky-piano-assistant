@@ -273,7 +273,7 @@ class AppController:
 
     def transcribe(self, body: Any) -> dict[str, Any]:
         try:
-            job = self.jobs.start(body if isinstance(body, dict) else {})
+            job = self.jobs.enqueue(body if isinstance(body, dict) else {})
         except JobError as exc:
             return _err(exc.code, exc.message)
         except Exception as exc:
@@ -281,7 +281,7 @@ class AppController:
         return {"ok": True, "job": job}
 
     def job_status(self) -> dict[str, Any]:
-        return {"ok": True, "job": self.jobs.status()}
+        return {"ok": True, "job": self.jobs.status(), "queue": self.jobs.queue_info()}
 
     def job_cancel(self) -> dict[str, Any]:
         try:

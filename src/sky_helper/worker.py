@@ -358,14 +358,28 @@ def main(payload_path: str) -> int:
                         on_step("正在把超长音频剪成单曲片段…")
                         try:
                             _ff = _ffmpeg_exe()
-                            # 静默前奏检测（只分析前 90 秒）；如果开头是一段静音，则从首个声音起点开始。
-                            _sd = _sp.run([_ff, "-hide_banner", "-nostats", "-ss", "0", "-t", "90", "-i", str(audio), "-af", "silencedetect=noise=-38dB:d=1.0", "-f", "null", "-"], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=40, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
-                            _stxt = (_sd.stderr or b"").decode("utf-8", errors="replace")
-                            _ends = _re.findall(r"silence_end: ([0-9.]+)", _stxt)
-                            _start_s = float(_ends[0]) if _ends else 0.0
-                            if _start_s < 0.2 or _start_s > 35.0: _start_s = 0.0
-                            _target_s = min(250.0, max(30.0, _dur_s - _start_s))
-                            if _dur_s - _start_s < 30.0: _start_s = 0.0; _target_s = min(250.0, _dur_s)
+                            # 先做旋律重复周期检测（色度自相似度）：单曲循环则截取一个完整周期。
+                            _loop = {}
+                            try:
+                                from . import loop_detect as _LD
+                                _loop = _LD.detect_loop_period(str(audio))
+                                emit({"type": "log", "message": "[arrange] 旋律循环检测：%s" % ("周期约 %.1f 秒，自相似度 %.2f" % (float(_loop.get("period_s") or 0.0), float(_loop.get("score") or 0.0)) if _loop.get("detected") else str(_loop.get("reason") or "未检测到"))})
+                            except Exception as _le:
+                                _loop = {"detected": False, "reason": str(_le)}
+                            _lfmt = lambda _s: "%02d:%02d" % (int(round(max(0.0, _s))) // 60, int(round(max(0.0, _s))) % 60)
+                            if _loop.get("detected") and _loop.get("period_s"):
+                                _start_s = float(_loop.get("start_s") or 0.0); _target_s = min(float(_loop["period_s"]), max(10.0, _dur_s - _start_s))
+                                _loop_reason = "检测到单曲循环：旋律/和声重复周期约 %s（自相似度 %.2f），已按一个完整循环截取" % (_lfmt(float(_loop["period_s"])), float(_loop.get("score") or 0.0))
+                            else:
+                                # 未检测到稳定的单曲重复：退回静默前奏检测，仅截取开头约4分10秒，并明确标记低置信度。
+                                _sd = _sp.run([_ff, "-hide_banner", "-nostats", "-ss", "0", "-t", "90", "-i", str(audio), "-af", "silencedetect=noise=-38dB:d=1.0", "-f", "null", "-"], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=40, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                                _stxt = (_sd.stderr or b"").decode("utf-8", errors="replace")
+                                _ends = _re.findall(r"silence_end: ([0-9.]+)", _stxt)
+                                _start_s = float(_ends[0]) if _ends else 0.0
+                                if _start_s < 0.2 or _start_s > 35.0: _start_s = 0.0
+                                _target_s = min(250.0, max(30.0, _dur_s - _start_s))
+                                if _dur_s - _start_s < 30.0: _start_s = 0.0; _target_s = min(250.0, _dur_s)
+                                _loop_reason = "未检测到明显单曲循环（%s）；可能是多曲歌单/串烧，仅截取开头约 %s，很可能不是目标歌（效果无法保证）" % (str(_loop.get("reason") or "相似度不足"), _lfmt(_target_s))
                             _clip_path = str(Path(str(audio)).with_name("auto_clip_single.wav"))
                             _cp = _sp.run([_ff, "-hide_banner", "-loglevel", "error", "-y", "-ss", "%.3f" % _start_s, "-t", "%.3f" % _target_s, "-i", str(audio), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", _clip_path], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=120, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
                             if _cp.returncode != 0 or not os.path.isfile(_clip_path) or os.path.getsize(_clip_path) < 4096:
@@ -373,7 +387,7 @@ def main(payload_path: str) -> int:
                             audio = _clip_path
                             def _fmt_ts(_s):
                                 _s = int(round(_s)); return "%02d:%02d" % (_s // 60, _s % 60)
-                            _clip_info = "超长音频自动裁剪：原 %s（%.1f 分钟）→ 截取 %s–%s 的 %s 单曲片段重新编曲；已自动跳过前段静音，如需完整保留请手动剪辑后导入（超长视频，串烧目前扒谱效果无法保证）" % (_fmt_ts(_dur_s), _dur_s / 60.0, _fmt_ts(_start_s), _fmt_ts(_start_s + _target_s), _fmt_ts(_target_s))
+                            _clip_info = "超长音频自动裁剪：原 %s（%.1f 分钟）→ 截取 %s–%s 的 %s 片段重新编曲；%s。如需指定片段请在长音频弹窗填写起止时间，或手动剪出单首 3–6 分钟后再导入（超长视频，串烧目前扒谱效果无法保证）" % (_fmt_ts(_dur_s), _dur_s / 60.0, _fmt_ts(_start_s), _fmt_ts(_start_s + _target_s), _fmt_ts(_target_s), _loop_reason)
                             emit({"type": "log", "message": "[arrange] " + _clip_info})
                         except Exception as clip_exc:
                             raise RuntimeError("自动裁剪超长音频失败：%s。请手动剪出单首 3–6 分钟片段后再试（超长视频，串烧目前扒谱效果无法保证）。" % clip_exc)

@@ -70,7 +70,7 @@ def main():
     print("[gpu-worker] torch=%s cuda=%s gpu=%s" % (torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0)), flush=True)
     x = torch.ones((8, 8), device="cuda"); _ = float((x @ x).sum().item()); del x
     t0 = time.time()
-    sep = Separator(model="htdemucs", repo=model_dir, device="cuda", shifts=1, overlap=0.25, split=True, progress=False)
+    sep = Separator(model="htdemucs", repo=Path(model_dir), device="cuda", shifts=1, overlap=0.25, split=True, progress=False)
     original, stems = sep.separate_audio_file(Path(audio))
     sr = int(sep.samplerate)
     for name in ("vocals", "bass", "other"):

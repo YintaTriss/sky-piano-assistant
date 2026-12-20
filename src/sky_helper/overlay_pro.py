@@ -771,7 +771,7 @@ class OverlayBar:
             tf = self._fonts.get("title"); sf = self._fonts.get("small"); stf = self._fonts.get("strong")
             if tf: _draw_text(mem, view.title, (TITLE_RECT[0], TITLE_RECT[1], 244, TITLE_RECT[3]), tf, C_TITLE, _WM["DT_LEFT"] | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_END_ELLIPSIS"] | _WM["DT_NOPREFIX"])
             if sf and view.mode_text:
-                _draw_text(mem, view.mode_text, (244, TITLE_RECT[1], TITLE_RECT[2], TITLE_RECT[3]), sf, C_SUBTLE, _WM["DT_RIGHT"] | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_NOPREFIX"])
+                _draw_text(mem, view.mode_text, (244, TITLE_RECT[1], TITLE_RECT[2], TITLE_RECT[3]), sf, C_SUBTLE, 0x00000002 | _WM["DT_VCENTER"] | _WM["DT_SINGLELINE"] | _WM["DT_NOPREFIX"])
             dot_col = acc_a if active else ((255, 171, 92) if view.state == "error" else C_MUTED)
             _dot(mem, DOT_CENTER[0], DOT_CENTER[1], 4, dot_col)
             if active: _dot(mem, DOT_CENTER[0] + 1, DOT_CENTER[1] - 1, 2, _blend(dot_col, (255, 255, 255), 0.55))

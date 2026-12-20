@@ -324,6 +324,23 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
             k = pc2low.get(int(n.pitch) % 12)
             if k is not None:
                 bass_rows.append((_q(n.start), k, "bass"))
+    _bass_before_budget = len(bass_rows)
+    _vocal_mode_for_budget = mode in (MODE_AUTO, MODE_HYBRID, MODE_CONT)
+    if _vocal_mode_for_budget and bass_rows:
+        # 人声优先：同一时刻最多一个低音根音；并按主唱音符数给伴奏低音设上限（<=0.8×主旋律），
+        # 避免出现实测中 bass 650–670 音反而多于 vocal 500 音的“伴奏盖过主唱”。
+        _by_t: dict[int, int] = {}
+        for _t, _k, _l in bass_rows:
+            _by_t[_t] = min(int(_k), _by_t.get(_t, int(_k)))
+        _dedup = [(t, k, "bass") for t, k in sorted(_by_t.items())]
+        _budget = max(40, int(len(vocal_raw) * 0.8))
+        if len(_dedup) > _budget:
+            _step = len(_dedup) / float(_budget)
+            _dedup = [_dedup[int(i * _step)] for i in range(_budget)]
+        bass_rows = _dedup
+        stats_bass_budget = {"before": _bass_before_budget, "after": len(bass_rows)}
+    else:
+        stats_bass_budget = None
     def guard(rows: list[tuple[int, int, str]], priority: dict[str, int]) -> tuple[list[tuple[int, int, str]], dict[str, int]]:
         out: list[tuple[int, int, str]] = []; last: dict[int, int] = {}; drop = collections.Counter()
         for t, k, layer in sorted(rows, key=lambda x: (x[0], priority[x[2]])):
@@ -443,7 +460,9 @@ def _build_sheet(vocal_raw: list[tuple[int, int]], bass_notes: Any, other_notes:
     out = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
     song = [{"name": title, "author": author or "", "arrangedBy": "", "transcribedBy": transcribed or "Demucs 分轨 + Basic Pitch + 人声优先编排",
              "permission": "", "isComposed": True, "bpm": 480, "bitsPerPage": 16, "pitchLevel": 0, "isEncrypted": False, "songNotes": out}]
-    stats["src_notes"] = len(vocal_raw) + len(bass_notes) + len(other_notes)
+    if "stats_bass_budget" in locals() and stats_bass_budget is not None:
+        stats["bassBudget"] = stats_bass_budget
+        stats["src_notes"] = len(vocal_raw) + len(bass_notes) + len(other_notes)
     stats["out_notes"] = len(out)
     stats["melody_total"] = len(vocal_raw)
     stats["melody_kept"] = stats["layers"].get("vocal", 0)
@@ -464,7 +483,7 @@ def _wav_rms(path: str | Path) -> float:
 
 
 DENSITY_LABELS = {"minimal": "极简（主旋律+根音）", "balanced": "适中（推荐）", "rich": "原样丰富"}
-DENSITY_TARGET = {"minimal": (3.5, 2), "balanced": (7.0, 3)}
+DENSITY_TARGET = {"minimal": (3.5, 2), "balanced": (5.8, 3)}
 
 
 def _thin_instrumental_notes(final: list[tuple[int, int]], density: str) -> list[tuple[int, int]]:
@@ -673,6 +692,19 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
             built["stats"]["melodyOnly"] = True
             built["stats"]["out_notes"] = len(clean)
             built["song"][0]["songNotes"] = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
+        # 数据驱动音区校正：实验发现提取映射把大量中音区材料推到 key11–14（上层极高音），
+        # 人工好谱该区仅占约2.3%。将这些超高音折叠下移一个八度（保持音级不变，key11–14 → 4–7），
+        # 避免全曲重心发尖偏高；key10 保留少量自然高音。此步在纯音乐减薄之前执行，保证减薄不再被高音主导。
+        _folded = 0; _folded_final: list[tuple[int, int]] = []
+        for _t, _k in final:
+            _k = int(_k)
+            if _k >= 11: _k -= 7; _folded += 1
+            _folded_final.append((int(_t), _k))
+        final = sorted(_folded_final, key=lambda x: (x[0], x[1]))
+        built["stats"]["registerFolded"] = int(_folded)
+        built["stats"]["out_notes"] = len(final)
+        built["song"][0]["songNotes"] = [{"time": int(t), "key": "1Key%d" % int(k)} for t, k in final]
+        if _folded and on_log: on_log("[arrange] 音区校正：将 %d 个 key11–14 的极高音折叠下移一个八度，保留音级、降低整体尖锐感" % _folded)
         if inst_path:
             before_n = len(final)
             final = _thin_instrumental_notes(final, density_mode)

@@ -703,7 +703,13 @@ def arrange_song(audio_path: str, out_dir: str, name: str | None = None, author:
                 "melody": {"total": int(stats.get("melody_total", 0)), "kept": int(stats.get("melody_kept", 0)), "rate": float(stats.get("melody_rate", 0))},
                 "arrangement": stats}
         notes = [(int(t), "1Key%d" % int(k)) for t, k in final]
-        report_lines = ["已生成光遇琴谱（" + ("纯音乐优先编曲" if inst_path else "人声优先编曲") + "）：" + str(out_path), "", "编曲风格：" + (title_label) + ((" · 伴奏精简：" + DENSITY_LABELS[density_mode] + "（每组≤%d音，约%.1f音/秒；精简前%d→%d音）" % (DENSITY_TARGET[density_mode][1], DENSITY_TARGET[density_mode][0], int(stats.get("notesBeforeDensity", len(notes))), int(stats.get("notesAfterDensity", len(notes))))) if inst_path else ""),
+        _density_desc = ""
+        if inst_path:
+            if density_mode in DENSITY_TARGET:
+                _density_desc = " · 伴奏精简：" + DENSITY_LABELS[density_mode] + "（每组≤%d音，约%.1f音/秒；精简前%d→%d音）" % (DENSITY_TARGET[density_mode][1], DENSITY_TARGET[density_mode][0], int(stats.get("notesBeforeDensity", len(notes))), int(stats.get("notesAfterDensity", len(notes))))
+            else:
+                _density_desc = " · 伴奏精简：原样丰富（不做密度减薄、保留全部提取多声部）"
+        report_lines = ["已生成光遇琴谱（" + ("纯音乐优先编曲" if inst_path else "人声优先编曲") + "）：" + str(out_path), "", "编曲风格：" + title_label + _density_desc,
                         "原始音符 %d → 输出音符 %d" % (int(stats.get("src_notes", 0)), len(notes)),
                         "分层：" + ", ".join("%s=%s" % (k, v) for k, v in stats.get("layers", {}).items()),
                         ("器乐音符保留（含主奏与低音伴奏） %d/%d（%.1f%%）" if inst_path else (lead_label + "旋律保留 %d/%d（%.1f%%）")) % (stats.get("melody_kept", 0), stats.get("melody_total", 0), stats.get("melody_rate", 0)),
